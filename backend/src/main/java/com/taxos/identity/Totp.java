@@ -32,6 +32,16 @@ public final class Totp {
       return String.format("%06d",binary%1_000_000);
     }catch(Exception e){ throw new IllegalStateException("TOTP failure",e); }
   }
+  /** Returns matched counter, or -1. Caller enforces replay (counter > last used). */
+  public static long verifyCounter(String secret,String code){
+    if(code==null||!code.matches("\\d{6}")) return -1;
+    long now=System.currentTimeMillis()/1000;
+    for(long drift=-30;drift<=30;drift+=30){
+      long counter=(now+drift)/30;
+      if(java.security.MessageDigest.isEqual(codeAt(secret,now+drift).getBytes(),code.getBytes())) return counter;
+    }
+    return -1;
+  }
   public static boolean verify(String secret,String code){
     if(code==null||!code.matches("\\d{6}")) return false;
     long now=System.currentTimeMillis()/1000;
