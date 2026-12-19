@@ -1,4 +1,6 @@
 export interface Me { username: string; role: string; state: string }
+export interface EnrollResult { secret: string; otpauthUri: string }
+export interface ConfirmResult { status: string; recoveryCodes: string[] }
 
 function csrfToken(): string {
   const match = document.cookie.match(/(?:^|;\s*)TAXOS_CSRF=([^;]+)/);
@@ -12,13 +14,24 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   return fetch(path, { ...init, headers, credentials: 'same-origin' });
 }
 
-export async function login(username: string, password: string): Promise<Me> {
-  const res = await apiFetch('/api/auth/login', {
-    method: 'POST', body: JSON.stringify({ username, password }),
-  });
-  if (!res.ok) throw new Error('Login failed');
-  return res.json() as Promise<Me>;
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? `request_failed_${res.status}`);
+  }
+  return res.json() as Promise<T>;
 }
+
+export const login = (username: string, password: string) =>
+  postJson<Me>('/api/auth/login', { username, password });
+export const enrollMfa = (password: string, currentCode?: string) =>
+  postJson<EnrollResult>('/api/auth/mfa/enroll', { password, currentCode });
+export const confirmMfa = (code: string) =>
+  postJson<ConfirmResult>('/api/auth/mfa/enroll/confirm', { code });
+export const verifyMfa = (code: string) =>
+  postJson<{ status: string; recoveryCodeUsed: boolean }>('/api/auth/mfa/verify', { code });
+export const logout = () => postJson<{ status: string }>('/api/auth/logout', {});
 
 export async function me(): Promise<Me | null> {
   const res = await apiFetch('/api/auth/me');
