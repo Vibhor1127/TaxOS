@@ -29,8 +29,6 @@ management:
 springdoc:
   api-docs:
     path: /api/openapi
-  swagger-ui:
-    path: /api/docs
 taxos:
   allowed-origin: ${TAXOS_ALLOWED_ORIGIN:} # trusted scheme://host:port; empty = derive from request
   session:
