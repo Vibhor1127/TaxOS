@@ -17,11 +17,11 @@ public class AuthController {
   private final AppUserRepository users; private final UserSessionRepository sessions;
   private final MfaCredentialRepository mfa; private final RecoveryCodeRepository recovery;
   private final PasswordEncoder encoder; private final SecretCrypto crypto; private final AuditService audit;
-  private final boolean cookieSecure; private final Environment env;
+  private final boolean cookieSecure; private final Environment env; private final java.time.Clock clock;
   AuthController(AppUserRepository u,UserSessionRepository s,MfaCredentialRepository m,RecoveryCodeRepository r,
       PasswordEncoder e,SecretCrypto c,AuditService a,
-      @Value("${taxos.session.cookie-secure:true}") boolean cs,Environment env){
-    users=u;sessions=s;mfa=m;recovery=r;encoder=e;crypto=c;audit=a;cookieSecure=cs;this.env=env;}
+      @Value("${taxos.session.cookie-secure:true}") boolean cs,Environment env,java.time.Clock clock){
+    users=u;sessions=s;mfa=m;recovery=r;encoder=e;crypto=c;audit=a;cookieSecure=cs;this.env=env;this.clock=clock;}
 
   public record LoginRequest(@NotBlank String username,@NotBlank String password) {}
   public record CodeRequest(@NotBlank String code) {}
@@ -95,7 +95,7 @@ public class AuthController {
       if(!p.fullyAuthenticated()){ audit.record(u.id,"MFA_REPLACE","DENIED","Replacement requires fully authenticated session");
         return ResponseEntity.status(403).body(Map.of("error","mfa_replacement_requires_active_session")); }
       MfaCredential cred0=existing.get();
-      long counter=req.currentCode()==null?-1:Totp.verifyCounter(crypto.decrypt(cred0.secretEncrypted),req.currentCode());
+      long counter=req.currentCode()==null?-1:Totp.verifyCounter(crypto.decrypt(cred0.secretEncrypted),req.currentCode(),clock.instant().getEpochSecond());
       boolean recoveryOk=req.currentCode()!=null&&recovery.consumeAtomically(u.id,SecretCrypto.hashToken(req.currentCode()))==1;
       if(counter<=cred0.lastUsedCounter&&!recoveryOk){
         audit.record(u.id,"MFA_REPLACE","DENIED","Existing-factor verification failed");
@@ -128,7 +128,7 @@ public class AuthController {
       audit.record(u.id,"MFA_ENROLL_CONFIRM","DENIED","Pending enrollment not bound to session or expired");
       return unauthorized("enrollment_expired_or_unbound"); }
     String secret=crypto.decrypt(cred.pendingSecretEncrypted);
-    long counter=Totp.verifyCounter(secret,req.code());
+    long counter=Totp.verifyCounter(secret,req.code(),clock.instant().getEpochSecond());
     if(counter<0){ registerMfaFailure(cred); audit.record(u.id,"MFA_ENROLL_CONFIRM","DENIED","Bad code"); return unauthorized("invalid_code"); }
     cred.lastUsedCounter=counter; cred.failedAttempts=0; cred.lockedUntil=null;
     cred.pendingSessionId=null; cred.pendingExpiresAt=null;
@@ -153,7 +153,7 @@ public class AuthController {
     boolean ok=false; boolean usedRecovery=false;
     if(credOpt.isPresent()){
       MfaCredential cred=credOpt.get();
-      long counter=Totp.verifyCounter(crypto.decrypt(cred.secretEncrypted),req.code());
+      long counter=Totp.verifyCounter(crypto.decrypt(cred.secretEncrypted),req.code(),clock.instant().getEpochSecond());
       if(counter>cred.lastUsedCounter){ cred.lastUsedCounter=counter; cred.failedAttempts=0; cred.lockedUntil=null; mfa.save(cred); ok=true; }
       else if(counter>=0){ audit.record(u.id,"MFA_VERIFY","DENIED","TOTP replay rejected"); }
     }
