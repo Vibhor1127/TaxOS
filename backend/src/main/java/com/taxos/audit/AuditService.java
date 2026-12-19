@@ -11,12 +11,13 @@ class AuditEvent {
   @Column(name="event_type",nullable=false) String eventType;
   @Column(nullable=false) String outcome; @Column(nullable=false) String detail;
   @Column(name="prev_hash") String prevHash; @Column(name="entry_hash") String entryHash;
+  @Column(insertable=false,updatable=false) Long seq;
   @Column(name="created_at",insertable=false,updatable=false) Instant createdAt;
   protected AuditEvent(){}
   AuditEvent(String c,UUID a,String t,String o,String d){id=UUID.randomUUID();correlationId=c;actorId=a;eventType=t;outcome=o;detail=d;}
 }
 interface AuditEventRepository extends JpaRepository<AuditEvent,UUID>{
-  java.util.Optional<AuditEvent> findTopByOrderByCreatedAtDescIdDesc();
+  java.util.Optional<AuditEvent> findTopByOrderBySeqDesc();
 }
 @Service
 public class AuditService {
@@ -30,7 +31,7 @@ public class AuditService {
     jdbc.execute("SELECT pg_advisory_xact_lock(727001)");
     String cid=MDC.get("correlationId"); if(cid==null) cid=UUID.randomUUID().toString();
     AuditEvent e=new AuditEvent(cid,actor,type,outcome,detail);
-    e.prevHash=repo.findTopByOrderByCreatedAtDescIdDesc().map(a->a.entryHash).orElse("GENESIS");
+    e.prevHash=repo.findTopByOrderBySeqDesc().map(a->a.entryHash).orElse("GENESIS");
     e.entryHash=com.taxos.identity.SecretCrypto.hashToken(
       e.prevHash+"|"+cid+"|"+actor+"|"+type+"|"+outcome+"|"+detail);
     repo.save(e);
@@ -38,7 +39,7 @@ public class AuditService {
   /** Recompute the hash chain in insertion order; false on any tamper/gap. */
   public boolean verifyChain(){
     String prev="GENESIS";
-    for(AuditEvent e: repo.findAll(org.springframework.data.domain.Sort.by("createdAt","id"))){
+    for(AuditEvent e: repo.findAll(org.springframework.data.domain.Sort.by("seq"))){
       if(e.entryHash==null) continue;
       if(!prev.equals(e.prevHash)) return false;
       String expected=com.taxos.identity.SecretCrypto.hashToken(
