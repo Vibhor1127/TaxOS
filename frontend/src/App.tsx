@@ -46,8 +46,18 @@ export default function App() {
   if (user?.state === 'ACTIVE') {
     return (
       <main>
-        <h1>TaxOS</h1>
-        <p>Signed in as {user.username} ({user.role}). Synthetic data only.</p>
+        <header className="app-header">
+          <div><h1>TaxOS</h1><p>Legal &amp; taxation practice management</p></div>
+          <div>
+            <p>Signed in as {user.username} ({user.role}). Synthetic data only.</p>
+            <button onClick={() => document.documentElement.classList.toggle('dark')}>
+              Toggle theme</button>
+          </div>
+        </header>
+        <nav aria-label="Primary" className="app-nav">
+          <span>Dashboard</span><span>Clients</span><span>Tasks</span>
+          {user.role === 'ADMIN' && <span>Staff &amp; access</span>}
+        </nav>
         <OfficeWorkspace key={user.username} role={user.role} />
         <button onClick={() => void run(async () => { await logout(); setUser(null); })}>
           Log out
