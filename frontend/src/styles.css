@@ -1,0 +1,32 @@
+:root{
+  --navy:#0f2a4a; --navy-2:#163a63; --accent:#0e7c7b; --accent-dark:#0a5f5e;
+  --bg:#f4f6f9; --surface:#ffffff; --border:#d7dee8; --text:#1c2733; --muted:#5b6b7c;
+  --danger:#b3261e; --ok:#146c2e; --radius:10px;
+  --shadow:0 1px 3px rgba(15,42,74,.08),0 4px 14px rgba(15,42,74,.06);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:16px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px 20px 48px}
+h1{font-family:Georgia,"Times New Roman",serif;color:var(--navy);font-size:32px;margin:8px 0 16px}
+h2{color:var(--navy);font-size:21px;margin:28px 0 10px;border-bottom:2px solid var(--border);padding-bottom:6px}
+h3{color:var(--navy-2);margin:18px 0 8px} h4{color:var(--muted);margin:16px 0 6px;text-transform:uppercase;letter-spacing:.04em;font-size:13px}
+section,form{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  box-shadow:var(--shadow);padding:18px 20px;margin:14px 0}
+label{display:block;margin:10px 0;font-weight:600;color:var(--navy-2)}
+input,select{display:block;width:100%;max-width:420px;margin-top:4px;padding:10px 12px;
+  border:1px solid var(--border);border-radius:8px;font:inherit;background:#fff}
+input:focus,select:focus{outline:3px solid rgba(14,124,123,.35);border-color:var(--accent)}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:9px 16px;
+  font:inherit;font-weight:600;cursor:pointer;margin:6px 8px 6px 0}
+button:hover{background:var(--navy-2)} button:disabled{background:#9fb0c3;cursor:not-allowed}
+ul{list-style:none;padding:0} li{padding:10px 12px;border:1px solid var(--border);
+  border-radius:8px;margin:8px 0;background:#fbfcfe;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+li button{background:#eef3f8;color:var(--navy);border:1px solid var(--border)}
+li button:hover{background:#e2ebf4} li button:disabled{color:#8a99ab}
+[role="alert"]{background:#fdecea;border:1px solid #f3c2bf;color:var(--danger);
+  border-radius:8px;padding:10px 14px}
+[role="status"]{color:var(--muted)}
+code{background:#eef3f8;padding:2px 6px;border-radius:6px}
+@media (max-width:768px){main{padding:16px 12px 32px}h1{font-size:26px}button{width:auto}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
