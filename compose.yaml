@@ -1,0 +1,41 @@
+# Local development only. Synthetic data only. Passwords come from .env (never commit real values).
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: taxos
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-synthetic-dev-only}
+      TAXOS_MIGRATION_PASSWORD: ${TAXOS_DB_MIGRATION_PASSWORD:-synthetic-dev-only}
+      TAXOS_RUNTIME_PASSWORD: ${TAXOS_DB_RUNTIME_PASSWORD:-synthetic-dev-only}
+      TAXOS_MAINTENANCE_PASSWORD: ${TAXOS_DB_MAINTENANCE_PASSWORD:-synthetic-dev-only}
+    volumes:
+      - taxos-db:/var/lib/postgresql/data
+      - ./deploy/db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d taxos"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  backend:
+    build: ./backend
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      TAXOS_DB_URL: jdbc:postgresql://db:5432/taxos
+      TAXOS_DB_RUNTIME_USER: taxos_runtime
+      TAXOS_DB_RUNTIME_PASSWORD: ${TAXOS_DB_RUNTIME_PASSWORD:-synthetic-dev-only}
+      TAXOS_DB_MIGRATION_USER: taxos_migration
+      TAXOS_DB_MIGRATION_PASSWORD: ${TAXOS_DB_MIGRATION_PASSWORD:-synthetic-dev-only}
+      TAXOS_COOKIE_SECURE: "false"
+      TAXOS_SEED_SYNTHETIC: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+volumes:
+  taxos-db:
