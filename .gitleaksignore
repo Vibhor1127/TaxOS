@@ -1,0 +1,7 @@
+# Narrowly scoped false-positive exception (reviewed 2026-12-19):
+# TotpTest.java line 20 contains the public RFC 4226/6238 test-vector secret
+# (Base32 of the ASCII string "12345678901234567890"), used only to verify
+# TOTP generation against the published standard. It is not a credential,
+# grants access to nothing, and must never be used as a real MFA secret.
+# Fingerprint below is exact commit:file:rule:line; no files/rules excluded.
+f8ae7e1f5282c1f188fb84cf136ef7a53470fd78:backend/src/test/java/com/taxos/TotpTest.java:generic-api-key:20

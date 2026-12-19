@@ -4,17 +4,17 @@ Last updated: 19 December 2026. This file records verified reality only.
 
 ## Current state
 
-- **Milestone 0 documentation: complete on `feat/m0-architecture-baseline` and submitted as PR #1. M0 acceptance: PENDING** — CI workflow addition/run and owner final approval are still outstanding (see below). Documentation completion must not be confused with milestone acceptance. — requirements, architecture, module ownership + BlackCoat overlap audit, data model, draft integration contracts, threat model, security/privacy baseline, roadmap with M1 acceptance criteria, testing strategy, traceability matrix, ADRs 0001–0005, technical debt, lessons learned, operations runbook, repo governance (README/AGENTS/SECURITY/.gitignore), docs validation script (CI workflow YAML provided for manual addition; not yet in repo).
-- **Application code: none yet.** No backend, frontend, database, deployment, real client data, or external communication capability exists. TaxOS is not production-ready.
+- **Milestone 0: COMPLETE and approved.** PR #1 merged into `main` (merge commit `8bfffab`) after Docs CI passed (validate-docs + secret-scan, GitHub-confirmed).
+- **Milestone 1 (secure foundation): acceptance criteria verified in GitHub Actions; awaiting merge approval.** PR CI run 50474701907 passed all checks (backend unit 7/7, Failsafe IT 14/14, frontend, OWASP CVSS 7.0, Compose persistence/recovery drill, Docs CI, Gitleaks). A duplicate push run failed only on NVD HTTP 522 (infrastructure, not tests). Branch `feat/m1-secure-foundation`. Spring Boot 4.2.1/Java 25 backend (sessions, CSRF, throttling, enforced Admin MFA + recovery, RBAC + resource grants, append-only audit, Guardian skeleton, Actuator/OpenAPI), Flyway migrations with separate PostgreSQL roles, React/TypeScript/Vite frontend (same-origin), Docker Compose, encrypted backup/restore scripts, synthetic seed only. Not production-ready; no real client data or external communication.
 - Repository `Vibhor1127/TaxOS` was verified empty (no commits/refs) before this baseline; it is currently **public** — see technical debt TD-01.
 - Initial push attempts (19 Dec 2026) initialized the repo with an empty README commit, but snapshot commits were rejected (`403 Resource not accessible by integration`) and remained rejected after the owner saved TaxOS in the GitHub App installation, so the baseline was routed via dedicated branch `feat/m0-architecture-baseline`, uploaded file-by-file through the Contents API (branch creation and single-file writes succeed under owner authorization; multi-file tree creation does not), and submitted as one pull request for owner review. Do not merge or start Milestone 1 until the baseline is reviewed. Lesson recorded in `lessons-learned.md`: OAuth connection and read access do not prove repository write access.
 
 ## Milestone checklist
 
 - [x] M0 architecture/security/ownership/roadmap documentation (PR #1)
-- [ ] M0 CI workflow added and actual GitHub Actions run passing
-- [ ] M0 owner final approval / PR merge
-- [ ] M1 secure application foundation
+- [x] M0 CI workflow added and actual GitHub Actions run passing
+- [x] M0 owner final approval / PR merge
+- [x] M1 secure application foundation (CI-verified; merge approval pending)
 - [ ] M2 client & office core
 - [ ] M3 workflows & professional review
 - [ ] M4 document administration
@@ -40,4 +40,4 @@ Architecture fundamentally approved. Ten findings addressed in documentation on 
 
 ## Next task
 
-Owner adds `.github/workflows/docs-ci.yml` manually (exact YAML in PR discussion), verifies CI run, completes re-review/approval. Only after M0 approval/merge: Milestone 1 on a dedicated feature branch (`feat/m1-secure-foundation`): scaffold Spring Boot backend + React frontend + PostgreSQL/Flyway + security/audit/Guardian skeleton + CI, against the acceptance criteria in `roadmap.md`. Requires owner confirmation of repository visibility (TD-01) before any non-synthetic material is added; development with synthetic data can proceed regardless.
+Await independent merge approval for PR #2. Do not merge, deploy or start M2 without owner approval.

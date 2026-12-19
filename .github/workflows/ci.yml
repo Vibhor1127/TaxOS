@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - name: Verify Maven wrapper
+        working-directory: backend
+        run: |
+          ./mvnw -v
+          grep -q "apache-maven-3.9.16" .mvn/wrapper/maven-wrapper.properties
+      - name: Backend unit + integration tests (Failsafe, Testcontainers PostgreSQL 18)
+        working-directory: backend
+        run: ./mvnw -B verify
+      - name: Fail if integration tests absent, skipped or unsuccessful
+        working-directory: backend
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          reports = glob.glob('target/failsafe-reports/TEST-*.xml')
+          if not reports:
+              sys.exit('No Failsafe reports: integration tests did not execute')
+          total = skipped = failures = errors = 0
+          names = []
+          for r in reports:
+              root = ET.parse(r).getroot()
+              names.append(root.get('name'))
+              total += int(root.get('tests', 0)); skipped += int(root.get('skipped', 0))
+              failures += int(root.get('failures', 0)); errors += int(root.get('errors', 0))
+          print(f'Failsafe: suites={names} tests={total} skipped={skipped} failures={failures} errors={errors}')
+          if total == 0 or skipped > 0 or failures > 0 or errors > 0:
+              sys.exit('Integration tests absent/skipped/unsuccessful')
+          if not any('SecureFoundationIT' in (n or '') for n in names):
+              sys.exit('SecureFoundationIT did not execute')
+          PY
+      - name: Publish Surefire and Failsafe results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: backend-test-results
+          path: |
+            backend/target/surefire-reports/
+            backend/target/failsafe-reports/
+          if-no-files-found: error
+      - name: Cache OWASP vulnerability database
+        uses: actions/cache@v5
+        with:
+          path: backend/target/dependency-check-data
+          key: owasp-nvd-${{ runner.os }}-${{ hashFiles('backend/pom.xml') }}
+          restore-keys: owasp-nvd-${{ runner.os }}-
+      - name: Dependency vulnerability scan (pinned OWASP plugin)
+        working-directory: backend
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if [ -z "$NVD_API_KEY" ]; then
+            echo "::error::NVD_API_KEY Actions secret is not configured; failing securely."
+            exit 1
+          fi
+          ./mvnw -B org.owasp:dependency-check-maven:13.1.0:check -DfailBuildOnCVSS=7
+      - name: Publish OWASP dependency-check report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dependency-check-report
+          path: backend/target/dependency-check-report.*
+          if-no-files-found: ignore
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend install, typecheck, lint, test, build, audit
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+          npm audit --audit-level=high
+
+  compose-drill:
+    # Full Docker Compose persistence + encrypted backup + isolated restore drill (synthetic only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - name: Build backend jar for Compose image
+        working-directory: backend
+        run: ./mvnw -B -DskipTests package
+      - name: Compose up (db, migrate, backend, frontend)
+        run: docker compose up -d --build
+      - name: Wait for health and synthetic seed
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/actuator/health && break || sleep 5
+          done
+          curl -fsS http://127.0.0.1:8080/actuator/health
+      - name: Persistence across container recreation
+        run: |
+          docker compose exec -T db psql -U taxos_migration -d taxos -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO sample_resource(id,name,state,synthetic) VALUES (gen_random_uuid(),'SYNTHETIC persistence probe','DRAFT',TRUE)"
+          docker compose up -d --force-recreate db
+          for i in $(seq 1 30); do
+            docker compose exec -T db pg_isready -U postgres -d taxos && break || sleep 3
+          done
+          COUNT=$(docker compose exec -T db psql -U taxos_maintenance -d taxos -tAc \
+            "SELECT count(*) FROM sample_resource WHERE name='SYNTHETIC persistence probe'")
+          test "$COUNT" = "1"
+      - name: Encrypted backup and isolated restore drill
+        env:
+          TAXOS_BACKUP_PASSPHRASE: synthetic-ci-drill-only
+        run: |
+          docker compose up -d
+          ./scripts/backup-db.sh backups
+          ls backups/*.dump.enc
+          BACKUP=$(ls backups/*.dump.enc | head -1)
+          ./scripts/restore-db.sh "$BACKUP" taxos_recovery_ci
+          docker compose exec -T db psql -U taxos_maintenance -d taxos_recovery_ci -tAc \
+            "SELECT count(*) FROM sample_resource WHERE name='SYNTHETIC persistence probe'" | grep -qx 1
+          # Restore must refuse existing/active databases
+          if ./scripts/restore-db.sh "$BACKUP" taxos; then exit 1; fi
+          if ./scripts/restore-db.sh "$BACKUP" taxos_recovery_ci; then exit 1; fi
+      - name: Compose logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Teardown
+        if: always()
+        run: docker compose down -v
