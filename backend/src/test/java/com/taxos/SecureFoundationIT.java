@@ -424,11 +424,21 @@ class SecureFoundationIT {
         mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
                 .contentType(MediaType.APPLICATION_JSON).content(body))
             .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("duplicate_candidate"));
-        // Creator staff has no grant yet -> isolation denies read; grant then allows
-        mvc.perform(get("/api/clients/" + clientId).cookie(ss)).andExpect(status().isForbidden());
+        // Creation policy: creator auto-assigned WRITE, can read
+        mvc.perform(get("/api/clients/" + clientId).cookie(ss)).andExpect(status().isOk());
+        // Downgrade to READ-only: reads ok, mutations denied
+        jdbc.update("DELETE FROM resource_grant WHERE user_id=? AND resource_type='CLIENT' AND resource_id=? AND permission='WRITE'",
+                staffId, UUID.fromString(clientId));
         jdbc.update("INSERT INTO resource_grant(id,user_id,resource_type,resource_id,permission) VALUES (?,?, 'CLIENT',?,'READ')",
                 UUID.randomUUID(), staffId, UUID.fromString(clientId));
         mvc.perform(get("/api/clients/" + clientId).cookie(ss)).andExpect(status().isOk());
+        mvc.perform(post("/api/clients/" + clientId + "/businesses").cookie(ss)
+                .header("X-CSRF-Token", sc.getValue()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"legalName\":\"Should Fail\"}"))
+            .andExpect(status().isForbidden());
+        // Restore WRITE for remaining flow
+        jdbc.update("INSERT INTO resource_grant(id,user_id,resource_type,resource_id,permission) VALUES (?,?, 'CLIENT',?,'WRITE')",
+                UUID.randomUUID(), staffId, UUID.fromString(clientId));
         // Business + registration (identifier hashed, last4 only)
         MvcResult biz = mvc.perform(post("/api/clients/" + clientId + "/businesses").cookie(ss)
                 .header("X-CSRF-Token", sc.getValue()).contentType(MediaType.APPLICATION_JSON)
@@ -452,6 +462,13 @@ class SecureFoundationIT {
             .replaceAll(".*\"id\":\"([0-9a-f-]{36})\".*", "$1");
         mvc.perform(post("/api/tasks/" + taskId + "/complete").cookie(ss).header("X-CSRF-Token", sc.getValue()))
             .andExpect(status().isOk());
+        // Completion idempotent
+        mvc.perform(post("/api/tasks/" + taskId + "/complete").cookie(ss).header("X-CSRF-Token", sc.getValue()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.idempotentReplay").value(true));
+        // Revoked grant takes effect immediately
+        jdbc.update("DELETE FROM resource_grant WHERE user_id=? AND resource_type='CLIENT' AND resource_id=?",
+                staffId, UUID.fromString(clientId));
+        mvc.perform(get("/api/clients/" + clientId).cookie(ss)).andExpect(status().isForbidden());
         Integer outboxRows = jdbc.queryForObject("SELECT count(*) FROM outbox_event", Integer.class);
         assertTrue(outboxRows >= 3, "outbox events: " + outboxRows);
         // Staff denied staff directory; dashboard works
