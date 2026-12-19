@@ -36,6 +36,15 @@ class UserSession {
 interface UserSessionRepository extends JpaRepository<UserSession,UUID>{
   Optional<UserSession> findByTokenHash(String h);
   java.util.List<UserSession> findByUserIdAndRevokedAtIsNull(UUID userId);
+  /** Atomic conditional revocation: one UPDATE, safe under concurrency. */
+  @org.springframework.data.jpa.repository.Modifying
+  @org.springframework.data.jpa.repository.Query(
+    "UPDATE UserSession s SET s.revokedAt=CURRENT_TIMESTAMP WHERE s.userId=:u AND s.revokedAt IS NULL")
+  int revokeAllActive(@org.springframework.data.repository.query.Param("u") UUID u);
+  @org.springframework.data.jpa.repository.Modifying
+  @org.springframework.data.jpa.repository.Query(
+    "UPDATE UserSession s SET s.revokedAt=CURRENT_TIMESTAMP WHERE s.id=:id AND s.revokedAt IS NULL")
+  int revokeOne(@org.springframework.data.repository.query.Param("id") UUID id);
 }
 
 @Entity @Table(name="mfa_credential")
@@ -71,10 +80,6 @@ class RecoveryCode {
 interface RecoveryCodeRepository extends JpaRepository<RecoveryCode,UUID>{
   java.util.List<RecoveryCode> findByUserIdAndUsedAtIsNull(UUID u);
   void deleteByUserId(UUID u);
-  @org.springframework.data.jpa.repository.Modifying
-  @org.springframework.data.jpa.repository.Query(
-    "UPDATE UserSession s SET s.revokedAt=CURRENT_TIMESTAMP WHERE s.userId=:u AND s.revokedAt IS NULL")
-  int revokeAllActive(@org.springframework.data.repository.query.Param("u") UUID u);
   /** Atomic single-use consumption: exactly one concurrent caller wins. */
   @org.springframework.data.jpa.repository.Modifying
   @org.springframework.data.jpa.repository.Query(
