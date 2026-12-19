@@ -20,12 +20,47 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-      - name: Backend tests (incl. Testcontainers PostgreSQL 18)
+      - name: Verify Maven wrapper
+        working-directory: backend
+        run: |
+          ./mvnw -v
+          grep -q "apache-maven-3.9.16" .mvn/wrapper/maven-wrapper.properties
+      - name: Backend unit + integration tests (Failsafe, Testcontainers PostgreSQL 18)
         working-directory: backend
         run: ./mvnw -B verify
-      - name: Dependency vulnerability scan
+      - name: Fail if integration tests absent, skipped or unsuccessful
         working-directory: backend
-        run: ./mvnw -B org.owasp:dependency-check-maven:check -DfailBuildOnCVSS=7 -DskipTestScope=false
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          reports = glob.glob('target/failsafe-reports/TEST-*.xml')
+          if not reports:
+              sys.exit('No Failsafe reports: integration tests did not execute')
+          total = skipped = failures = errors = 0
+          names = []
+          for r in reports:
+              root = ET.parse(r).getroot()
+              names.append(root.get('name'))
+              total += int(root.get('tests', 0)); skipped += int(root.get('skipped', 0))
+              failures += int(root.get('failures', 0)); errors += int(root.get('errors', 0))
+          print(f'Failsafe: suites={names} tests={total} skipped={skipped} failures={failures} errors={errors}')
+          if total == 0 or skipped > 0 or failures > 0 or errors > 0:
+              sys.exit('Integration tests absent/skipped/unsuccessful')
+          if not any('SecureFoundationIT' in (n or '') for n in names):
+              sys.exit('SecureFoundationIT did not execute')
+          PY
+      - name: Publish Surefire and Failsafe results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: backend-test-results
+          path: |
+            backend/target/surefire-reports/
+            backend/target/failsafe-reports/
+          if-no-files-found: error
+      - name: Dependency vulnerability scan (pinned OWASP plugin)
+        working-directory: backend
+        run: ./mvnw -B org.owasp:dependency-check-maven:13.1.0:check -DfailBuildOnCVSS=7
 
   frontend:
     runs-on: ubuntu-latest
