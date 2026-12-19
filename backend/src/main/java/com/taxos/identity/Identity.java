@@ -39,6 +39,11 @@ class MfaCredential {
   @Column(name="secret_encrypted",nullable=false) String secretEncrypted;
   @Column(name="pending_secret_encrypted") String pendingSecretEncrypted;
   boolean enabled; @Column(name="enrolled_at") Instant enrolledAt;
+  @Column(name="pending_session_id") UUID pendingSessionId;
+  @Column(name="pending_expires_at") Instant pendingExpiresAt;
+  @Column(name="last_used_counter") long lastUsedCounter=-1;
+  @Column(name="failed_attempts") int failedAttempts;
+  @Column(name="locked_until") Instant lockedUntil;
   @Column(name="updated_at") Instant updatedAt=Instant.now();
   protected MfaCredential(){}
   MfaCredential(UUID u,String pending){userId=u;secretEncrypted="";pendingSecretEncrypted=pending;}
@@ -57,4 +62,10 @@ class RecoveryCode {
 interface RecoveryCodeRepository extends JpaRepository<RecoveryCode,UUID>{
   java.util.List<RecoveryCode> findByUserIdAndUsedAtIsNull(UUID u);
   void deleteByUserId(UUID u);
+  /** Atomic single-use consumption: exactly one concurrent caller wins. */
+  @org.springframework.data.jpa.repository.Modifying
+  @org.springframework.data.jpa.repository.Query(
+    "UPDATE RecoveryCode r SET r.usedAt=CURRENT_TIMESTAMP WHERE r.userId=:userId AND r.codeHash=:hash AND r.usedAt IS NULL")
+  int consumeAtomically(@org.springframework.data.repository.query.Param("userId") UUID userId,
+                        @org.springframework.data.repository.query.Param("hash") String hash);
 }
