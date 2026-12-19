@@ -20,6 +20,7 @@ import java.io.IOException; import java.util.*;
 
 @Configuration
 public class SecurityConfig {
+  @Bean java.time.Clock clock(){ return java.time.Clock.systemUTC(); }
   @Bean PasswordEncoder passwordEncoder(){ return new BCryptPasswordEncoder(12); }
 
   /** Insecure cookies only in explicitly local dev/test. No MFA bypass exists. */
