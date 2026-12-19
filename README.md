@@ -4,8 +4,8 @@ TaxOS AI is a secure, production-oriented office operating system for a small In
 
 TaxOS supports professional judgment; it does not replace the advocate. Existing tools and manual workflows remain the fallback until TaxOS proves reliable in a controlled pilot.
 
-> **Status: Milestone 0 — architecture and repository baseline (19 December 2026).**
-> No application code, production deployment, real client data, or external communication capability exists yet. Nothing in this repository should be described as production-ready.
+> **Status: Milestone 1 — secure application foundation in progress on `feat/m1-secure-foundation` (Milestone 0 merged and approved 19 December 2026).**
+> Synthetic data only. No production deployment, real client data, or external communication capability exists yet. Nothing in this repository should be described as production-ready.
 
 ## System boundary
 
@@ -56,3 +56,22 @@ Exact pins are set and verified when each component is scaffolded; see [ADR-0002
 ## Development workflow
 
 Inspect the repository state before each session. After this initial baseline, work on dedicated feature branches with pull requests, run relevant tests before committing, and report every commit with: milestone/task, SHA and link, branch, features, architecture/security improvements, tests and actual results, errors, root causes and resolutions, lessons learned, outstanding risks, and the next task. Keep `docs/project-progress.md`, ADRs, technical debt, and lessons learned synchronized with reality.
+
+## Run locally (synthetic data only)
+
+Prerequisites: Docker with Compose, Java 25, Node 24.
+
+```bash
+# Full stack (PostgreSQL 18 + backend + same-origin frontend on http://localhost:8080)
+docker compose up --build
+
+# Backend tests (Testcontainers PostgreSQL 18)
+cd backend && ./mvnw verify
+
+# Frontend checks
+cd frontend && npm ci && npm run typecheck && npm run lint && npm test && npm run build
+```
+
+Synthetic seed users (development only, labelled synthetic): `admin.synthetic` / `Synthetic-Admin-Only-1!` (must enrol MFA on first login) and `staff.synthetic` / `Synthetic-Staff-Only-1!`. These are not real credentials and must never be used outside local synthetic development.
+
+Backup/restore (encrypted): `scripts/backup-db.sh` and `scripts/restore-db.sh` — see [runbook](docs/operations/runbook.md). CI workflow YAML for manual addition is at [docs/ci/ci.yml](docs/ci/ci.yml) (workflow files cannot be created by the current GitHub integration).
