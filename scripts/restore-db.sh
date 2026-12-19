@@ -14,8 +14,14 @@ case "$RECOVERY_DB" in *[!a-z0-9_]*) echo "Invalid recovery DB name" >&2; exit 1
 EXPECTED="$(cat "$FILE.hmac")"
 ACTUAL="$(openssl dgst -sha256 -hmac "$TAXOS_BACKUP_PASSPHRASE" -r "$FILE" | awk '{print $1}')"
 if [ "$EXPECTED" != "$ACTUAL" ]; then echo "Backup integrity check FAILED" >&2; exit 1; fi
+EXISTS="$(docker compose exec -T db psql -U postgres -d postgres -tAc \
+  "SELECT 1 FROM pg_database WHERE datname='$RECOVERY_DB'")"
+if [ "$EXISTS" = "1" ]; then
+  echo "Recovery database '$RECOVERY_DB' already exists; refusing to drop or overwrite it." >&2
+  echo "Choose a fresh isolated name." >&2; exit 1
+fi
 docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -c "DROP DATABASE IF EXISTS $RECOVERY_DB" -c "CREATE DATABASE $RECOVERY_DB OWNER taxos_migration"
+  -c "CREATE DATABASE $RECOVERY_DB OWNER taxos_migration"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:TAXOS_BACKUP_PASSPHRASE -in "$FILE" \
   | docker compose exec -T db pg_restore -U taxos_migration -d "$RECOVERY_DB" --no-owner --exit-on-error
 # Verification: schema/migrations, records, grants, auth data presence (counts only).
