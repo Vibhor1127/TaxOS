@@ -53,7 +53,11 @@ def main() -> int:
         if not (ROOT / rel).is_file():
             errors.append(f"missing required file: {rel}")
 
-    md_files = sorted(ROOT.rglob("*.md"))
+    excluded = {"node_modules", "target", "dist", ".git"}
+    md_files = sorted(
+        path for path in ROOT.rglob("*.md")
+        if not excluded.intersection(path.relative_to(ROOT).parts)
+    )
     for path in md_files:
         text = path.read_text(encoding="utf-8")
         rel = path.relative_to(ROOT)
