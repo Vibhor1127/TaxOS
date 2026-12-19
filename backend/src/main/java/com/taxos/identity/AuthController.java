@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import java.security.SecureRandom; import java.time.*; import java.util.*;
 
 @RestController @RequestMapping("/api/auth")
+@org.springframework.transaction.annotation.Transactional
 public class AuthController {
   private final AppUserRepository users; private final UserSessionRepository sessions;
   private final MfaCredentialRepository mfa; private final RecoveryCodeRepository recovery;
@@ -30,7 +31,7 @@ public class AuthController {
 
   @PostMapping("/login") @Transactional
   public ResponseEntity<?> login(@Valid @RequestBody LoginRequest req,HttpServletResponse res){
-    Optional<AppUser> found=users.findByUsername(req.username());
+    Optional<AppUser> found=users.findByUsernameForUpdate(req.username()); // row lock: throttling concurrency-safe
     if(found.isEmpty()){ audit.record(null,"LOGIN","DENIED","Unknown user"); return unauthorized("invalid_credentials"); }
     AppUser u=found.get();
     if(u.lockedUntil!=null&&u.lockedUntil.isAfter(Instant.now())){
@@ -112,7 +113,7 @@ public class AuthController {
   public ResponseEntity<?> confirmEnroll(Authentication auth,@Valid @RequestBody CodeRequest req,HttpServletResponse res){
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     AppUser u=users.findById(p.userId()).orElseThrow();
-    Optional<MfaCredential> found=mfa.findById(u.id);
+    Optional<MfaCredential> found=mfa.findByIdForUpdate(u.id); // row lock: confirm concurrency-safe
     if(found.isEmpty()||found.get().pendingSecretEncrypted==null) return unauthorized("enrollment_not_started");
     MfaCredential cred=found.get();
     if(cred.lockedUntil!=null&&cred.lockedUntil.isAfter(Instant.now()))
@@ -142,7 +143,7 @@ public class AuthController {
   public ResponseEntity<?> verify(Authentication auth,@Valid @RequestBody CodeRequest req,HttpServletResponse res){
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     AppUser u=users.findById(p.userId()).orElseThrow();
-    Optional<MfaCredential> credOpt=mfa.findById(u.id).filter(c->c.enabled);
+    Optional<MfaCredential> credOpt=mfa.findByIdForUpdate(u.id).filter(c->c.enabled); // row lock: verify/replay concurrency-safe
     if(credOpt.isPresent()&&credOpt.get().lockedUntil!=null&&credOpt.get().lockedUntil.isAfter(Instant.now()))
       return ResponseEntity.status(423).body(Map.of("error","mfa_locked"));
     boolean ok=false; boolean usedRecovery=false;
