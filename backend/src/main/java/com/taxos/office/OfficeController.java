@@ -124,7 +124,8 @@ public class OfficeController {
     if(!canAccess(p,id)){audit.record(p.userId(),"CLIENT_ACCESS","DENIED",id.toString());return forbidden();}
     return ResponseEntity.ok(Map.of("id",c.get().id,"displayName",c.get().displayName,
       "businesses",businesses.findByClientId(id).stream().map(b->Map.of("id",b.id,"legalName",b.legalName)).toList(),
-      "contacts",contacts.findByClientId(id).stream().map(ct->Map.of("id",ct.id,"name",ct.name)).toList()));
+      "contacts",contacts.findByClientId(id).stream().filter(ct->!"ARCHIVED".equals(ct.status)).map(ct->Map.of("id",ct.id,"name",ct.name)).toList(),
+      "access",canWrite(p,id)?"WRITE":"READ"));
   }
 
   public record BusinessReq(String legalName,String tradeName){}
@@ -152,7 +153,7 @@ public class OfficeController {
       return ResponseEntity.badRequest().body(Map.of("error","name_invalid"));
     Office.Contact ct=new Office.Contact(); ct.id=UUID.randomUUID(); ct.clientId=id; ct.name=req.name();
     ct.email=req.email(); ct.phone=req.phone(); ct.isPrimary=Boolean.TRUE.equals(req.primary());
-    ct.synthetic=true; ct.createdAt=Instant.now(); contacts.save(ct);
+    ct.synthetic=true; ct.status="ACTIVE"; ct.createdAt=Instant.now(); contacts.save(ct);
     audit.record(p.userId(),"CONTACT_CREATE","SUCCESS",ct.id.toString()); emit("CONTACT",ct.id,"CONTACT_CREATED");
     return ResponseEntity.status(201).body(Map.of("id",ct.id,"name",ct.name));
   }
@@ -414,7 +415,7 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     var ct=contacts.findById(id); if(ct.isEmpty()) return ResponseEntity.notFound().build();
     if(!canWrite(p,ct.get().clientId)) return forbidden();
-    contacts.delete(ct.get());
+    ct.get().status="ARCHIVED"; contacts.save(ct.get());
     audit.record(p.userId(),"CONTACT_ARCHIVE","SUCCESS",id.toString()); emit("CONTACT",id,"CONTACT_ARCHIVED");
     return ResponseEntity.ok(Map.of("id",id,"archived",true));
   }
