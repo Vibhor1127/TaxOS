@@ -33,9 +33,10 @@ public final class Totp {
     }catch(Exception e){ throw new IllegalStateException("TOTP failure",e); }
   }
   /** Returns matched counter, or -1. Caller enforces replay (counter > last used). */
-  public static long verifyCounter(String secret,String code){
+  public static long verifyCounter(String secret,String code){ return verifyCounter(secret,code,System.currentTimeMillis()/1000); }
+  public static long verifyCounter(String secret,String code,long nowSeconds){
     if(code==null||!code.matches("\\d{6}")) return -1;
-    long now=System.currentTimeMillis()/1000;
+    long now=nowSeconds;
     for(long drift=-30;drift<=30;drift+=30){
       long counter=(now+drift)/30;
       if(java.security.MessageDigest.isEqual(codeAt(secret,now+drift).getBytes(),code.getBytes())) return counter;
