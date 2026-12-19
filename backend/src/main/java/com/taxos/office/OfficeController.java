@@ -385,9 +385,37 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
   public ResponseEntity<?> disableStaff(Authentication auth,@PathVariable UUID id){
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     if(!p.isAdmin()) return forbidden();
+    if(p.userId().equals(id))
+      return ResponseEntity.status(409).body(Map.of("error","cannot_disable_self"));
+    jdbc.execute("SELECT pg_advisory_xact_lock(727002)");
+    var target=jdbc.queryForList("SELECT role,enabled FROM app_user WHERE id=?",id);
+    if(target.isEmpty()) return ResponseEntity.notFound().build();
+    if("ADMIN".equals(target.get(0).get("role"))&&Boolean.TRUE.equals(target.get(0).get("enabled"))){
+      Long admins=jdbc.queryForObject("SELECT count(*) FROM app_user WHERE role='ADMIN' AND enabled=TRUE",Long.class);
+      if(admins!=null&&admins<=1)
+        return ResponseEntity.status(409).body(Map.of("error","last_active_admin"));
+    }
     jdbc.update("UPDATE app_user SET enabled=FALSE WHERE id=?",id);
     jdbc.update("UPDATE user_session SET revoked_at=now() WHERE user_id=? AND revoked_at IS NULL",id);
     audit.record(p.userId(),"STAFF_DISABLE","SUCCESS",id.toString()); emit("STAFF",id,"STAFF_DISABLED");
     return ResponseEntity.ok(Map.of("id",id,"enabled",false));
+  }
+
+  @GetMapping("/api/businesses/{id}/registrations")
+  public ResponseEntity<?> listRegistrations(Authentication auth,@PathVariable UUID id){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    var b=businesses.findById(id); if(b.isEmpty()) return ResponseEntity.notFound().build();
+    if(!canRead(p,b.get().clientId)) return forbidden();
+    return ResponseEntity.ok(registrations.findByBusinessId(id).stream()
+      .map(r->Map.of("id",r.id,"regType",r.regType,"identifierLast4",String.valueOf(r.identifierLast4),"status",r.status)).toList());
+  }
+  @DeleteMapping("/api/contacts/{id}")
+  public ResponseEntity<?> archiveContact(Authentication auth,@PathVariable UUID id){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    var ct=contacts.findById(id); if(ct.isEmpty()) return ResponseEntity.notFound().build();
+    if(!canWrite(p,ct.get().clientId)) return forbidden();
+    contacts.delete(ct.get());
+    audit.record(p.userId(),"CONTACT_ARCHIVE","SUCCESS",id.toString()); emit("CONTACT",id,"CONTACT_ARCHIVED");
+    return ResponseEntity.ok(Map.of("id",id,"archived",true));
   }
 }
