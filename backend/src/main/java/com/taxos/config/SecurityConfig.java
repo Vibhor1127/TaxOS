@@ -25,7 +25,7 @@ public class SecurityConfig {
   /** Insecure cookies only in explicitly local dev/test. No MFA bypass exists. */
   @Bean String cookieGuard(@Value("${taxos.session.cookie-secure:true}") boolean secure, Environment env){
     List<String> profiles=Arrays.asList(env.getActiveProfiles());
-    if(!secure && !profiles.contains("dev") && !profiles.contains("test"))
+    if(!secure && (profiles.contains("prod") || (!profiles.contains("dev") && !profiles.contains("test"))))
       throw new IllegalStateException("Insecure session cookies are prohibited outside dev/test");
     return "ok";
   }
