@@ -73,7 +73,7 @@
           <failBuildOnCVSS>7</failBuildOnCVSS>
           <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
           <dataDirectory>${project.build.directory}/dependency-check-data</dataDirectory>
-          <cveValidForHours>24</cveValidForHours>
+          <nvdValidForHours>24</nvdValidForHours>
           <nvdApiDelay>6000</nvdApiDelay>
           <nvdMaxRetryCount>5</nvdMaxRetryCount>
           <failOnError>true</failOnError>
