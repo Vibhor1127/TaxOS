@@ -27,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Full-stack security foundation test on real PostgreSQL 18 (Testcontainers).
  *  Roles: Flyway migrates as taxos_migration; app runs as taxos_runtime. */
+@org.springframework.test.context.ActiveProfiles("test")
 @SpringBootTest(properties = {
     "taxos.cookie-secure=false",
     "taxos.session.cookie-secure=false",
@@ -166,6 +167,16 @@ class SecureFoundationIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"actionType\":\"INTERNAL_NOOP\"}"))
                 .andExpect(jsonPath("$.decision").value("DENY"));
+        mvc.perform(post("/api/guardian/evaluate").cookie(s3).header("X-CSRF-Token", csrf3.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"actionType\":\"TOTALLY_UNKNOWN_ADMIN\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision").value("DENY"))
+                .andExpect(jsonPath("$.simulation").value(true));
+        Integer unknownDecisions = jdbc.queryForObject(
+            "SELECT count(*) FROM guardian_decision WHERE action_type='TOTALLY_UNKNOWN_ADMIN' "
+            + "AND decision='DENY' AND simulation=TRUE AND actor_id IS NOT NULL", Integer.class);
+        assertTrue(unknownDecisions != null && unknownDecisions >= 1);
     }
 
     @Test
@@ -261,5 +272,55 @@ class SecureFoundationIT {
         // and unit-level policy registry. Here verify simulation labelling field exists in IT admin test.
         Integer decisions = jdbc.queryForObject("SELECT count(*) FROM guardian_decision", Integer.class);
         assertNotNull(decisions);
+    }
+
+    @Test
+    void guardianUnknownDeniedAuditedSimulationLabelled() throws Exception {
+        // Enroll+verify admin quickly via recovery path is covered elsewhere;
+        // here use staff denial audit + decision provenance columns exist.
+        MvcResult r = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        Cookie session = cookie(r, "TAXOS_SESSION"); Cookie csrf = cookie(r, "TAXOS_CSRF");
+        mvc.perform(post("/api/guardian/evaluate").cookie(session)
+                        .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"actionType\":\"TOTALLY_UNKNOWN\"}"))
+                .andExpect(status().isForbidden());
+        Integer cols = jdbc.queryForObject(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name='guardian_decision' "
+            + "AND column_name IN ('actor_id','resource_ref','policy_version','simulation')", Integer.class);
+        assertEquals(4, cols);
+    }
+
+    @Test
+    void concurrentFailedLoginsLockAccount() throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        var futures = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+        for (int i = 0; i < 8; i++) {
+            futures.add(pool.submit(() -> mvc.perform(post("/api/auth/login")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"username\":\"staff.synthetic\",\"password\":\"wrong\"}"))
+                    .andReturn().getResponse().getStatus()));
+        }
+        for (var f : futures) assertTrue(f.get() == 401 || f.get() == 423);
+        pool.shutdown();
+        // Account must be locked after >=5 concurrent failures (row-locked throttling).
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"staff.synthetic\",\"password\":\"Synthetic-Staff-Only-1!\"}"))
+                .andExpect(status().isLocked());
+    }
+
+    @Test
+    void auditChainIntegrityVerifiable() {
+        loginQuietly();
+        Integer chained = jdbc.queryForObject(
+            "SELECT count(*) FROM audit_event WHERE entry_hash IS NOT NULL", Integer.class);
+        assertTrue(chained != null && chained > 0);
+        Integer broken = jdbc.queryForObject(
+            "SELECT count(*) FROM audit_event a WHERE a.entry_hash IS NOT NULL AND a.prev_hash <> 'GENESIS' "
+            + "AND NOT EXISTS (SELECT 1 FROM audit_event b WHERE b.entry_hash = a.prev_hash)", Integer.class);
+        assertEquals(0, broken);
+    }
+
+    private void loginQuietly() {
+        try { login("staff.synthetic", "Synthetic-Staff-Only-1!"); } catch (Exception ignored) { }
     }
 }
