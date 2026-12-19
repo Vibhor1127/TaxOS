@@ -514,4 +514,27 @@ class SecureFoundationIT {
         assertEquals(auditBefore, jdbc.queryForObject("SELECT count(*) FROM audit_event", Integer.class));
         assertEquals(outboxBefore, jdbc.queryForObject("SELECT count(*) FROM outbox_event", Integer.class));
     }
+
+    @Test
+    void adminSelfDisableAndLastAdminProtection() throws Exception {
+        // Seed a second admin session directly (MFA-enrolled state bypassed via session row)
+        UUID adminId = jdbc.queryForObject(
+            "SELECT id FROM app_user WHERE username='admin.synthetic'", UUID.class);
+        String token = "synthetic-admin-session-token";
+        jdbc.update("INSERT INTO user_session(id,user_id,token_hash,csrf_token,state,expires_at) VALUES (?,?,?,?, 'ACTIVE', now() + interval '1 hour')",
+            UUID.randomUUID(), adminId,
+            com.taxos.identity.SecretCrypto.hashToken(token), "csrf-test");
+        Cookie session = new Cookie("TAXOS_SESSION", token);
+        // Self-disable denied
+        mvc.perform(post("/api/admin/staff/" + adminId + "/disable").cookie(session)
+                .header("X-CSRF-Token", "csrf-test"))
+            .andExpect(status().isConflict());
+        // Disabling staff works and revokes sessions
+        MvcResult staff = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        mvc.perform(post("/api/admin/staff/" + staffId + "/disable").cookie(session)
+                .header("X-CSRF-Token", "csrf-test"))
+            .andExpect(status().isOk());
+        mvc.perform(get("/api/auth/me").cookie(cookie(staff, "TAXOS_SESSION")))
+            .andExpect(status().isUnauthorized());
+    }
 }
