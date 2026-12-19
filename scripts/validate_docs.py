@@ -2,7 +2,7 @@
 """Validate TaxOS documentation baseline.
 
 Checks: required files exist, internal Markdown links resolve,
-no obvious secret patterns, no placeholder/TODO markers in docs.
+and no obvious secret patterns in Markdown. It does NOT check TODO/placeholder markers, and its regex secret checks are a lightweight local aid only — repository-wide secret scanning (e.g. gitleaks over full history) runs in CI.
 Exits non-zero on any failure. No third-party dependencies.
 """
 from __future__ import annotations
