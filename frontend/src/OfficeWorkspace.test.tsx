@@ -22,9 +22,9 @@ describe('office workspace', () => {
   it('shows dashboard, clients, tasks and staff for admin', async () => {
     render(<OfficeWorkspace role="ADMIN" />);
     await waitFor(() => expect(screen.getByText(/1 clients/)).toBeTruthy());
-    expect(screen.getByText(/Synthetic Client/)).toBeTruthy();
+    expect(screen.getAllByText(/Synthetic Client/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Synthetic task/)).toBeTruthy();
-    expect(screen.getByText(/staff\.synthetic/)).toBeTruthy();
+    expect(screen.getAllByText(/staff\.synthetic/).length).toBeGreaterThan(0);
     
     expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
   });
