@@ -16,16 +16,17 @@ public class AuthController {
   private final AppUserRepository users; private final UserSessionRepository sessions;
   private final MfaCredentialRepository mfa; private final RecoveryCodeRepository recovery;
   private final PasswordEncoder encoder; private final SecretCrypto crypto; private final AuditService audit;
-  private final boolean cookieSecure; private final boolean devBypass; private final Environment env;
+  private final boolean cookieSecure; private final Environment env;
   AuthController(AppUserRepository u,UserSessionRepository s,MfaCredentialRepository m,RecoveryCodeRepository r,
       PasswordEncoder e,SecretCrypto c,AuditService a,
-      @Value("${taxos.session.cookie-secure:true}") boolean cs,
-      @Value("${taxos.mfa.dev-bypass-enabled:false}") boolean bypass,Environment env){
-    users=u;sessions=s;mfa=m;recovery=r;encoder=e;crypto=c;audit=a;cookieSecure=cs;devBypass=bypass;this.env=env;}
+      @Value("${taxos.session.cookie-secure:true}") boolean cs,Environment env){
+    users=u;sessions=s;mfa=m;recovery=r;encoder=e;crypto=c;audit=a;cookieSecure=cs;this.env=env;}
 
   public record LoginRequest(@NotBlank String username,@NotBlank String password) {}
   public record CodeRequest(@NotBlank String code) {}
   public record PasswordRequest(@NotBlank String password) {}
+  /** Replacement of an enrolled factor additionally requires current-factor proof. */
+  public record EnrollRequest(@NotBlank String password, String currentCode) {}
 
   @PostMapping("/login") @Transactional
   public ResponseEntity<?> login(@Valid @RequestBody LoginRequest req,HttpServletResponse res){
@@ -39,17 +40,13 @@ public class AuthController {
       users.save(u); audit.record(u.id,"LOGIN","DENIED","Bad password"); return unauthorized("invalid_credentials"); }
     u.failedLogins=0; u.lockedUntil=null; users.save(u);
     String state="ACTIVE";
-    if("ADMIN".equals(u.role)&&!bypassActive()){
+    if("ADMIN".equals(u.role)){
       Optional<MfaCredential> cred=mfa.findById(u.id);
       state=(cred.isPresent()&&cred.get().enabled)?"MFA_PENDING":"MFA_ENROLLMENT_REQUIRED";
     }
     issueSession(u,state,res);
     audit.record(u.id,"LOGIN","SUCCESS","State "+state);
     return ResponseEntity.ok(Map.of("username",u.username,"role",u.role,"state",state));
-  }
-
-  private boolean bypassActive(){
-    return devBypass&&Arrays.asList(env.getActiveProfiles()).contains("dev");
   }
 
   private void issueSession(AppUser u,String state,HttpServletResponse res){
@@ -82,14 +79,30 @@ public class AuthController {
 
   /** Secure enrolment: re-authentication required; secret shown once. */
   @PostMapping("/mfa/enroll") @Transactional
-  public ResponseEntity<?> enroll(Authentication auth,@Valid @RequestBody PasswordRequest req){
+  public ResponseEntity<?> enroll(Authentication auth,@Valid @RequestBody EnrollRequest req){
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     AppUser u=users.findById(p.userId()).orElseThrow();
     if(!encoder.matches(req.password(),u.passwordHash)){
       audit.record(u.id,"MFA_ENROLL","DENIED","Re-authentication failed"); return unauthorized("invalid_credentials"); }
+    Optional<MfaCredential> existing=mfa.findById(u.id).filter(c->c.enabled);
+    if(existing.isPresent()){
+      // Replacing an enrolled factor: require existing-factor verification + ACTIVE session.
+      if(!p.fullyAuthenticated()){ audit.record(u.id,"MFA_REPLACE","DENIED","Replacement requires fully authenticated session");
+        return ResponseEntity.status(403).body(Map.of("error","mfa_replacement_requires_active_session")); }
+      MfaCredential cred0=existing.get();
+      long counter=req.currentCode()==null?-1:Totp.verifyCounter(crypto.decrypt(cred0.secretEncrypted),req.currentCode());
+      boolean recoveryOk=req.currentCode()!=null&&recovery.consumeAtomically(u.id,SecretCrypto.hashToken(req.currentCode()))==1;
+      if(counter<=cred0.lastUsedCounter&&!recoveryOk){
+        audit.record(u.id,"MFA_REPLACE","DENIED","Existing-factor verification failed");
+        return unauthorized("existing_factor_verification_failed"); }
+      if(counter>cred0.lastUsedCounter) cred0.lastUsedCounter=counter;
+    }
     String secret=Totp.newSecret();
     MfaCredential cred=mfa.findById(u.id).orElseGet(()->new MfaCredential(u.id,crypto.encrypt(secret)));
-    cred.pendingSecretEncrypted=crypto.encrypt(secret); cred.updatedAt=Instant.now(); mfa.save(cred);
+    cred.pendingSecretEncrypted=crypto.encrypt(secret);
+    cred.pendingSessionId=p.sessionId();
+    cred.pendingExpiresAt=Instant.now().plus(Duration.ofMinutes(10));
+    cred.updatedAt=Instant.now(); mfa.save(cred);
     audit.record(u.id,"MFA_ENROLL","SUCCESS","Enrolment started");
     return ResponseEntity.ok(Map.of("secret",secret,
       "otpauthUri","otpauth://totp/TaxOS:"+u.username+"?secret="+secret+"&issuer=TaxOS&digits=6&period=30"));
@@ -102,8 +115,18 @@ public class AuthController {
     Optional<MfaCredential> found=mfa.findById(u.id);
     if(found.isEmpty()||found.get().pendingSecretEncrypted==null) return unauthorized("enrollment_not_started");
     MfaCredential cred=found.get();
+    if(cred.lockedUntil!=null&&cred.lockedUntil.isAfter(Instant.now()))
+      return ResponseEntity.status(423).body(Map.of("error","mfa_locked"));
+    if(!p.sessionId().equals(cred.pendingSessionId)||cred.pendingExpiresAt==null
+        ||cred.pendingExpiresAt.isBefore(Instant.now())){
+      cred.pendingSecretEncrypted=null; cred.pendingSessionId=null; cred.pendingExpiresAt=null; mfa.save(cred);
+      audit.record(u.id,"MFA_ENROLL_CONFIRM","DENIED","Pending enrollment not bound to session or expired");
+      return unauthorized("enrollment_expired_or_unbound"); }
     String secret=crypto.decrypt(cred.pendingSecretEncrypted);
-    if(!Totp.verify(secret,req.code())){ audit.record(u.id,"MFA_ENROLL_CONFIRM","DENIED","Bad code"); return unauthorized("invalid_code"); }
+    long counter=Totp.verifyCounter(secret,req.code());
+    if(counter<0){ registerMfaFailure(cred); audit.record(u.id,"MFA_ENROLL_CONFIRM","DENIED","Bad code"); return unauthorized("invalid_code"); }
+    cred.lastUsedCounter=counter; cred.failedAttempts=0; cred.lockedUntil=null;
+    cred.pendingSessionId=null; cred.pendingExpiresAt=null;
     cred.secretEncrypted=cred.pendingSecretEncrypted; cred.pendingSecretEncrypted=null;
     cred.enabled=true; cred.enrolledAt=Instant.now(); cred.updatedAt=Instant.now(); mfa.save(cred);
     List<String> codes=new ArrayList<>();
@@ -119,21 +142,29 @@ public class AuthController {
   public ResponseEntity<?> verify(Authentication auth,@Valid @RequestBody CodeRequest req,HttpServletResponse res){
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     AppUser u=users.findById(p.userId()).orElseThrow();
-    Optional<MfaCredential> cred=mfa.findById(u.id).filter(c->c.enabled);
+    Optional<MfaCredential> credOpt=mfa.findById(u.id).filter(c->c.enabled);
+    if(credOpt.isPresent()&&credOpt.get().lockedUntil!=null&&credOpt.get().lockedUntil.isAfter(Instant.now()))
+      return ResponseEntity.status(423).body(Map.of("error","mfa_locked"));
     boolean ok=false; boolean usedRecovery=false;
-    if(cred.isPresent()&&Totp.verify(crypto.decrypt(cred.get().secretEncrypted),req.code())) ok=true;
-    if(!ok){
-      for(RecoveryCode rc:recovery.findByUserIdAndUsedAtIsNull(u.id)){
-        if(MessageDigestEquals(rc.codeHash,SecretCrypto.hashToken(req.code()))){
-          rc.usedAt=Instant.now(); recovery.save(rc); ok=true; usedRecovery=true; break; } }
+    if(credOpt.isPresent()){
+      MfaCredential cred=credOpt.get();
+      long counter=Totp.verifyCounter(crypto.decrypt(cred.secretEncrypted),req.code());
+      if(counter>cred.lastUsedCounter){ cred.lastUsedCounter=counter; cred.failedAttempts=0; cred.lockedUntil=null; mfa.save(cred); ok=true; }
+      else if(counter>=0){ audit.record(u.id,"MFA_VERIFY","DENIED","TOTP replay rejected"); }
     }
-    if(!ok){ audit.record(u.id,"MFA_VERIFY","DENIED","Bad code"); return unauthorized("invalid_code"); }
+    if(!ok&&recovery.consumeAtomically(u.id,SecretCrypto.hashToken(req.code()))==1){ ok=true; usedRecovery=true;
+      credOpt.ifPresent(c->{c.failedAttempts=0;c.lockedUntil=null;mfa.save(c);}); }
+    if(!ok){ credOpt.ifPresent(this::registerMfaFailure);
+      audit.record(u.id,"MFA_VERIFY","DENIED","Bad code"); return unauthorized("invalid_code"); }
     revokeAllSessions(u.id); issueSession(u,"ACTIVE",res);
     audit.record(u.id,"MFA_VERIFY","SUCCESS",usedRecovery?"Recovery code used; sessions rotated":"TOTP verified; sessions rotated");
     return ResponseEntity.ok(Map.of("status","authenticated","recoveryCodeUsed",usedRecovery));
   }
-  private boolean MessageDigestEquals(String a,String b){
-    return java.security.MessageDigest.isEqual(a.getBytes(),b.getBytes()); }
+  private void registerMfaFailure(MfaCredential cred){
+    cred.failedAttempts++;
+    if(cred.failedAttempts>=5){ cred.lockedUntil=Instant.now().plus(Duration.ofMinutes(15)); cred.failedAttempts=0; }
+    cred.updatedAt=Instant.now(); mfa.save(cred);
+  }
 
   @PostMapping("/sessions/revoke-all") @Transactional
   public ResponseEntity<?> revokeAll(Authentication auth){
