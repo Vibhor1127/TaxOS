@@ -15,8 +15,8 @@ That was an engineering failure. M3 stopped, PR #3 not merged.
 
 ## Confirmed defects (dc948b5) and remediation
 1. No design system / stylesheet -> `frontend/src/styles.css` token-based design system.
-2. Weak interaction tests -> expanded component tests; Playwright E2E in CI (template).
-3. No browser E2E job -> Playwright job added to CI template (owner sync required).
+2. Weak interaction tests -> component interaction tests + Playwright suite in repo (e2e/).
+3. No browser E2E job -> Playwright job now in docs/ci/ci.yml template; owner sync required before it runs in Actions.
 4. Pagination missing in UI -> Prev/Next wired to backend page/size.
 5. Client type hardcoded -> selector (INDIVIDUAL/BUSINESS/TRUST/OTHER).
 6. Registration type hardcoded GSTIN -> selector (GSTIN/PAN/TAN/IEC/OTHER).
