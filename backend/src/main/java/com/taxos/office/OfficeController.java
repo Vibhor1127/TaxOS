@@ -123,7 +123,7 @@ public class OfficeController {
     var c=clients.findById(id); if(c.isEmpty()) return ResponseEntity.notFound().build();
     if(!canAccess(p,id)){audit.record(p.userId(),"CLIENT_ACCESS","DENIED",id.toString());return forbidden();}
     return ResponseEntity.ok(Map.of("id",c.get().id,"displayName",c.get().displayName,
-      "businesses",businesses.findByClientId(id).stream().map(b->Map.of("id",b.id,"legalName",b.legalName)).toList(),
+      "businesses",businesses.findByClientId(id).stream().filter(b->!"ARCHIVED".equals(b.status)).map(b->Map.of("id",b.id,"legalName",b.legalName)).toList(),
       "contacts",contacts.findByClientId(id).stream().filter(ct->!"ARCHIVED".equals(ct.status)).map(ct->Map.of("id",ct.id,"name",ct.name)).toList(),
       "access",canWrite(p,id)?"WRITE":"READ"));
   }
@@ -204,7 +204,9 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     var list=(p.isAdmin()?tasks.findAll():tasks.findByAssigneeId(p.userId())).stream()
       .filter(t->t.clientId==null||canRead(p,t.clientId))
-      .map(t->Map.of("id",t.id,"title",t.title,"status",t.status,"priority",t.priority)).toList();
+      .map(t->Map.of("id",t.id,"title",t.title,"status",t.status,"priority",t.priority,
+        "assigneeId",String.valueOf(t.assigneeId),"dueDate",String.valueOf(t.dueDate),
+        "clientId",String.valueOf(t.clientId))).toList();
     return ResponseEntity.ok(list);
   }
 
@@ -239,7 +241,8 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     if(!p.isAdmin()) return forbidden();
     var rows=jdbc.queryForList("SELECT id,username,role,enabled FROM app_user ORDER BY username");
     return ResponseEntity.ok(rows.stream().map(r->Map.of("id",String.valueOf(r.get("id")),
-      "username",String.valueOf(r.get("username")),"role",String.valueOf(r.get("role")))).toList());
+      "username",String.valueOf(r.get("username")),"role",String.valueOf(r.get("role")),
+      "enabled",r.get("enabled"))).toList());
   }
 
   public record ClientUpdate(String displayName,String status){}
