@@ -1,18 +1,46 @@
 import { useEffect, useState } from 'react';
-import { login, me, type Me } from './api';
+import { confirmMfa, enrollMfa, login, logout, me, verifyMfa, type Me } from './api';
 
+// Secrets (password, TOTP secret, recovery codes) live only in component state
+// for the current step and are never written to browser storage.
 export default function App() {
   const [user, setUser] = useState<Me | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [secret, setSecret] = useState('');
+  const [otpauthUri, setOtpauthUri] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState('');
 
   useEffect(() => { void me().then(setUser); }, []);
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault(); setError('');
-    try { setUser(await login(username, password)); }
-    catch { setError('Login failed. Check credentials or account lock.'); }
+  async function run(fn: () => Promise<void>) {
+    setError('');
+    try { await fn(); } catch (e) {
+      setError(e instanceof Error ? friendly(e.message) : 'Something went wrong. Please retry.');
+    }
+  }
+  function friendly(msg: string): string {
+    if (msg.includes('invalid_credentials')) return 'Invalid username or password.';
+    if (msg.includes('account_locked') || msg.includes('mfa_locked'))
+      return 'Too many failed attempts. Account temporarily locked — try again later.';
+    if (msg.includes('invalid_code')) return 'Invalid or expired code. Check your authenticator and retry.';
+    if (msg.includes('enrollment_expired')) return 'Enrollment expired. Start authenticator setup again.';
+    return 'Request failed. Please retry.';
+  }
+
+  if (recoveryCodes.length > 0) {
+    return (
+      <main>
+        <h1>Save your recovery codes</h1>
+        <p>Store these somewhere safe offline. Each code works once. They will not be shown again.</p>
+        <ul>{recoveryCodes.map((c) => <li key={c}><code>{c}</code></li>)}</ul>
+        <button onClick={() => { setRecoveryCodes([]); void me().then(setUser); }}>
+          I have saved them
+        </button>
+      </main>
+    );
   }
 
   if (user?.state === 'ACTIVE') {
@@ -21,16 +49,71 @@ export default function App() {
         <h1>TaxOS</h1>
         <p>Signed in as {user.username} ({user.role}).</p>
         <p>Milestone 1 secure foundation. Synthetic data only — no client records yet.</p>
+        <button onClick={() => void run(async () => { await logout(); setUser(null); })}>
+          Log out
+        </button>
+        {error && <p role="alert">{error}</p>}
       </main>
     );
   }
+
+  if (user?.state === 'MFA_ENROLLMENT_REQUIRED') {
+    return (
+      <main>
+        <h1>Set up authenticator</h1>
+        {!secret ? (
+          <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
+            const r = await enrollMfa(password); setSecret(r.secret); setOtpauthUri(r.otpauthUri);
+            setPassword('');
+          }); }}>
+            <p>Confirm your password to begin first-time MFA enrollment.</p>
+            <label>Password <input type="password" value={password}
+              onChange={(e) => setPassword(e.target.value)} required /></label>
+            <button type="submit">Begin setup</button>
+          </form>
+        ) : (
+          <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
+            const r = await confirmMfa(code); setCode(''); setSecret(''); setOtpauthUri('');
+            setRecoveryCodes(r.recoveryCodes);
+          }); }}>
+            <p>Add this secret to your authenticator app, then enter the 6-digit code:</p>
+            <p><code>{secret}</code></p>
+            <p><a href={otpauthUri}>Open in authenticator app</a></p>
+            <label>Code <input inputMode="numeric" value={code}
+              onChange={(e) => setCode(e.target.value)} required /></label>
+            <button type="submit">Confirm enrollment</button>
+          </form>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </main>
+    );
+  }
+
+  if (user?.state === 'MFA_PENDING') {
+    return (
+      <main>
+        <h1>Enter authentication code</h1>
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
+          await verifyMfa(code); setCode(''); setUser(await me());
+        }); }}>
+          <label>Authenticator or recovery code <input value={code}
+            onChange={(e) => setCode(e.target.value)} required /></label>
+          <button type="submit">Verify</button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </main>
+    );
+  }
+
   return (
     <main>
       <h1>TaxOS sign in</h1>
-      {user && <p>Multi-factor authentication is required to continue ({user.state}).</p>}
-      <form onSubmit={onSubmit}>
+      <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
+        setUser(await login(username, password)); setPassword('');
+      }); }}>
         <label>Username <input value={username} onChange={(e) => setUsername(e.target.value)} required /></label>
-        <label>Password <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
+        <label>Password <input type="password" value={password}
+          onChange={(e) => setPassword(e.target.value)} required /></label>
         <button type="submit">Sign in</button>
       </form>
       {error && <p role="alert">{error}</p>}
