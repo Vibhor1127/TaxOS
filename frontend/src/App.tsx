@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { confirmMfa, enrollMfa, login, logout, me, verifyMfa, type Me } from './api';
+import { confirmMfa, createClient, enrollMfa, listClients, listTasks, login, logout, me, verifyMfa, type ClientRow, type Me, type TaskRow } from './api';
 
 // Secrets (password, TOTP secret, recovery codes) live only in component state
 // for the current step and are never written to browser storage.
@@ -12,6 +12,15 @@ export default function App() {
   const [otpauthUri, setOtpauthUri] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState('');
+  const [clients, setClients] = useState<ClientRow[]>([]);
+  const [tasks, setTasks] = useState<TaskRow[]>([]);
+  const [newClient, setNewClient] = useState('');
+  useEffect(() => {
+    if (user?.state === 'ACTIVE') {
+      void listClients().then(setClients).catch(() => undefined);
+      void listTasks().then(setTasks).catch(() => undefined);
+    }
+  }, [user?.state]);
 
   useEffect(() => { void me().then(setUser); }, []);
 
@@ -48,7 +57,18 @@ export default function App() {
       <main>
         <h1>TaxOS</h1>
         <p>Signed in as {user.username} ({user.role}).</p>
-        <p>Milestone 1 secure foundation. Synthetic data only — no client records yet.</p>
+        <p>Milestone 2 client &amp; office core. Synthetic data only.</p>
+        <h2>Clients</h2>
+        <ul>{clients.map((c) => <li key={c.id}>{c.displayName} ({c.status})</li>)}</ul>
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
+          await createClient(newClient); setNewClient(''); setClients(await listClients());
+        }); }}>
+          <label>New synthetic client <input value={newClient}
+            onChange={(e) => setNewClient(e.target.value)} required /></label>
+          <button type="submit">Add client</button>
+        </form>
+        <h2>Tasks</h2>
+        <ul>{tasks.map((t) => <li key={t.id}>{t.title} — {t.status}</li>)}</ul>
         <button onClick={() => void run(async () => { await logout(); setUser(null); })}>
           Log out
         </button>
