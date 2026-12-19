@@ -63,6 +63,24 @@ class SecureFoundationIT {
     }
 
     @Autowired MockMvc mvc;
+    @Autowired MutableClock clock;
+
+    /** Controllable test clock: production replay protection unchanged. */
+    static class MutableClock extends java.time.Clock {
+        private final java.util.concurrent.atomic.AtomicReference<java.time.Instant> now =
+            new java.util.concurrent.atomic.AtomicReference<>(java.time.Instant.now());
+        void advanceSeconds(long s){ now.updateAndGet(i -> i.plusSeconds(s)); }
+        void reset(){ now.set(java.time.Instant.now()); }
+        public java.time.ZoneId getZone(){ return java.time.ZoneOffset.UTC; }
+        public java.time.Clock withZone(java.time.ZoneId z){ return this; }
+        public java.time.Instant instant(){ return now.get(); }
+    }
+    @org.springframework.boot.test.context.TestConfiguration
+    static class ClockConfig {
+        @org.springframework.context.annotation.Bean
+        @org.springframework.context.annotation.Primary
+        MutableClock mutableClock(){ return new MutableClock(); }
+    }
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder encoder;
 
@@ -137,17 +155,18 @@ class SecureFoundationIT {
                 .andExpect(status().isOk()).andReturn();
         String body = enroll.getResponse().getContentAsString();
         String secret = body.replaceAll(".*\"secret\":\"([A-Z2-7]+)\".*", "$1");
-        String code = com.taxos.identity.Totp.codeAt(secret, System.currentTimeMillis() / 1000);
+        String code = com.taxos.identity.Totp.codeAt(secret, clock.instant().getEpochSecond());
         MvcResult confirm = mvc.perform(post("/api/auth/mfa/enroll/confirm").cookie(session)
                         .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + code + "\"}"))
                 .andExpect(status().isOk()).andReturn();
         assertTrue(confirm.getResponse().getContentAsString().contains("recoveryCodes"));
-        // Next login requires MFA challenge; TOTP verifies
+        // Advance to a fresh TOTP period (enrollment code must not be reused).
+        clock.advanceSeconds(31);
         MvcResult r2 = login("admin.synthetic", "Synthetic-Admin-Only-1!");
         assertTrue(r2.getResponse().getContentAsString().contains("MFA_PENDING"));
         Cookie s2 = cookie(r2, "TAXOS_SESSION"); Cookie c2 = cookie(r2, "TAXOS_CSRF");
-        String code2 = com.taxos.identity.Totp.codeAt(secret, System.currentTimeMillis() / 1000);
+        String code2 = com.taxos.identity.Totp.codeAt(secret, clock.instant().getEpochSecond());
         MvcResult verified = mvc.perform(post("/api/auth/mfa/verify").cookie(s2)
                         .header("X-CSRF-Token", c2.getValue()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + code2 + "\"}"))
@@ -235,7 +254,7 @@ class SecureFoundationIT {
                 .andExpect(status().isOk()).andReturn();
         String secret = enroll.getResponse().getContentAsString()
                 .replaceAll(".*\"secret\":\"([A-Z2-7]+)\".*", "$1");
-        String code = com.taxos.identity.Totp.codeAt(secret, System.currentTimeMillis() / 1000);
+        String code = com.taxos.identity.Totp.codeAt(secret, clock.instant().getEpochSecond());
         MvcResult confirm = mvc.perform(post("/api/auth/mfa/enroll/confirm").cookie(session)
                         .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + code + "\"}"))
@@ -336,15 +355,16 @@ class SecureFoundationIT {
                 .andExpect(status().isOk()).andReturn();
         String secret = enroll.getResponse().getContentAsString()
                 .replaceAll(".*\"secret\":\"([A-Z2-7]+)\".*", "$1");
-        String code = com.taxos.identity.Totp.codeAt(secret, System.currentTimeMillis() / 1000);
+        String code = com.taxos.identity.Totp.codeAt(secret, clock.instant().getEpochSecond());
         mvc.perform(post("/api/auth/mfa/enroll/confirm").cookie(session)
                         .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + code + "\"}"))
                 .andExpect(status().isOk());
-        // Deterministically make the same code "fresh" again (counter-1), avoiding
-        // wall-clock window races: first concurrent batch -> exactly one success,
-        // subsequent reuse -> replay rejection.
-        jdbc.update("UPDATE mfa_credential SET last_used_counter = last_used_counter - 1");
+        // Advance to a fresh TOTP period; concurrent reuse of that fresh code
+        // must succeed exactly once (replay protection, no counter reset).
+        clock.advanceSeconds(31);
+        code = com.taxos.identity.Totp.codeAt(secret, clock.instant().getEpochSecond());
+        final String freshCode = code;
         var pool = java.util.concurrent.Executors.newFixedThreadPool(6);
         var futures = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
         for (int i = 0; i < 6; i++) {
@@ -354,7 +374,7 @@ class SecureFoundationIT {
                 return mvc.perform(post("/api/auth/mfa/verify").cookie(s)
                                 .header("X-CSRF-Token", c.getValue())
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"code\":\"" + code + "\"}"))
+                                .content("{\"code\":\"" + freshCode + "\"}"))
                         .andReturn().getResponse().getStatus();
             }));
         }
