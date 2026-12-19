@@ -68,7 +68,7 @@ export const searchClients = async (q: string, s?: AbortSignal): Promise<ClientR
 };
 export const getClient = (id: string, s?: AbortSignal) =>
   getJson<{ id: string; displayName: string; businesses: { id: string; legalName: string }[];
-    contacts: { id: string; name: string }[] }>(`/api/clients/${id}`, s);
+    contacts: { id: string; name: string }[]; access: string }>(`/api/clients/${id}`, s);
 export const addBusiness = (clientId: string, legalName: string) =>
   postJson(`/api/clients/${clientId}/businesses`, { legalName });
 export const addContact = (clientId: string, name: string) =>
@@ -81,3 +81,25 @@ export const grantClient = (clientId: string, userId: string, permission: string
   postJson(`/api/admin/clients/${clientId}/grants`, { userId, permission });
 export const revokeGrant = (clientId: string, userId: string) =>
   postJson(`/api/admin/clients/${clientId}/grants/${userId}`, {}, 'DELETE');
+
+export interface RegistrationRow { id: string; regType: string; identifierLast4: string; status: string }
+export interface GrantRow { userId: string; permission: string }
+export const listRegistrations = async (businessId: string): Promise<RegistrationRow[]> => {
+  const d = await getJson<RegistrationRow[]>(`/api/businesses/${businessId}/registrations`);
+  return Array.isArray(d) ? d : [];
+};
+export const listGrants = async (clientId: string): Promise<GrantRow[]> => {
+  const d = await getJson<GrantRow[]>(`/api/admin/clients/${clientId}/grants`);
+  return Array.isArray(d) ? d : [];
+};
+export const updateClient = (id: string, displayName: string) =>
+  postJson(`/api/clients/${id}`, { displayName }, 'PATCH');
+export const archiveBusiness = (id: string) => postJson(`/api/businesses/${id}`, {}, 'DELETE');
+export const archiveContact = (id: string) => postJson(`/api/contacts/${id}`, {}, 'DELETE');
+export const createStaff = (username: string, password: string, role: string) =>
+  postJson('/api/admin/staff', { username, password, role });
+export const disableStaff = (id: string) => postJson(`/api/admin/staff/${id}/disable`, {});
+export const createLinkedTask = (title: string, clientId: string, assigneeId: string,
+  priority: string, dueDate: string) =>
+  postJson('/api/tasks', { title, clientId: clientId || undefined,
+    assigneeId: assigneeId || undefined, priority, dueDate: dueDate || undefined });
