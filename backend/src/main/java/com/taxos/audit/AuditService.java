@@ -21,14 +21,31 @@ interface AuditEventRepository extends JpaRepository<AuditEvent,UUID>{
 @Service
 public class AuditService {
   private final AuditEventRepository repo;
-  AuditService(AuditEventRepository r){repo=r;}
+  private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+  AuditService(AuditEventRepository r,org.springframework.jdbc.core.JdbcTemplate jdbc){repo=r;this.jdbc=jdbc;}
   /** Append-only + hash-chained (tamper-evident). External anchoring: TD-07 gate. */
-  public synchronized void record(UUID actor,String type,String outcome,String detail){
+  @org.springframework.transaction.annotation.Transactional
+  public void record(UUID actor,String type,String outcome,String detail){
+    // Transaction-scoped advisory lock serializes chain appends across instances/requests.
+    jdbc.execute("SELECT pg_advisory_xact_lock(727001)");
     String cid=MDC.get("correlationId"); if(cid==null) cid=UUID.randomUUID().toString();
     AuditEvent e=new AuditEvent(cid,actor,type,outcome,detail);
     e.prevHash=repo.findTopByOrderByCreatedAtDescIdDesc().map(a->a.entryHash).orElse("GENESIS");
     e.entryHash=com.taxos.identity.SecretCrypto.hashToken(
       e.prevHash+"|"+cid+"|"+actor+"|"+type+"|"+outcome+"|"+detail);
     repo.save(e);
+  }
+  /** Recompute the hash chain in insertion order; false on any tamper/gap. */
+  public boolean verifyChain(){
+    String prev="GENESIS";
+    for(AuditEvent e: repo.findAll(org.springframework.data.domain.Sort.by("createdAt","id"))){
+      if(e.entryHash==null) continue;
+      if(!prev.equals(e.prevHash)) return false;
+      String expected=com.taxos.identity.SecretCrypto.hashToken(
+        e.prevHash+"|"+e.correlationId+"|"+e.actorId+"|"+e.eventType+"|"+e.outcome+"|"+e.detail);
+      if(!expected.equals(e.entryHash)) return false;
+      prev=e.entryHash;
+    }
+    return true;
   }
 }
