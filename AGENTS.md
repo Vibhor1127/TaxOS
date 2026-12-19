@@ -12,7 +12,7 @@ These rules bind every human and AI contributor. If a task conflicts with them, 
 
 ## Data and confidentiality
 
-6. Never commit credentials, API keys, client documents, personal information, or confidential office records. Use synthetic data only in development and tests.
+6. Never commit credentials, API keys, client documents, personal information, or confidential office records — even if the repository becomes private. It may remain public only during synthetic-data-only development. Use synthetic data only in development and tests, and no confidential client data before security + backup/restore gates pass.
 7. Never process real client data in uncontrolled development, train on confidential data without authorization, or send confidential material to an external model/provider by default.
 8. Mask sensitive identifiers (PAN, GSTIN, contact details) outside contexts that need them; collect the minimum necessary.
 9. Preserve original documents immutably; version everything; bind approvals to exact version + SHA-256.
