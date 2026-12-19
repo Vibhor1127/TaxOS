@@ -10,12 +10,15 @@ import java.util.Map;
 public class GuardianController {
   private final GuardianService guardian; private final AuditService audit;
   GuardianController(GuardianService g,AuditService a){guardian=g;audit=a;}
-  public record EvaluateRequest(@NotBlank String actionType,boolean authorized,boolean external) {}
+  /** Simulation request: no client-supplied authorization flags are accepted as evidence. */
+  public record EvaluateRequest(@NotBlank String actionType,String resourceRef) {}
   public record PauseRequest(boolean paused) {}
   @PostMapping("/evaluate") @Transactional
-  public Map<String,String> evaluate(@Valid @RequestBody EvaluateRequest req){
-    var r=guardian.evaluate(new GuardianService.Evaluation(req.actionType(),req.authorized(),req.external()));
-    return Map.of("decision",r.decision(),"reason",r.reason());
+  public Map<String,Object> evaluate(Authentication auth,@Valid @RequestBody EvaluateRequest req){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    var r=guardian.evaluate(new GuardianService.Evaluation(req.actionType(),req.resourceRef(),p.userId()));
+    return Map.of("decision",r.decision(),"reason",r.reason(),
+      "simulation",r.simulation(),"policyVersion",r.policyVersion());
   }
   @PostMapping("/emergency-pause") @Transactional
   public Map<String,Object> pause(Authentication auth,@RequestBody PauseRequest req){
