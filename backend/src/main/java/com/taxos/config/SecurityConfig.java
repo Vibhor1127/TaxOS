@@ -22,13 +22,11 @@ import java.io.IOException; import java.util.*;
 public class SecurityConfig {
   @Bean PasswordEncoder passwordEncoder(){ return new BCryptPasswordEncoder(12); }
 
-  /** Production must never enable the development MFA bypass. */
-  @Bean String mfaBypassGuard(@Value("${taxos.mfa.dev-bypass-enabled:false}") boolean bypass, Environment env){
+  /** Insecure cookies only in explicitly local dev/test. No MFA bypass exists. */
+  @Bean String cookieGuard(@Value("${taxos.session.cookie-secure:true}") boolean secure, Environment env){
     List<String> profiles=Arrays.asList(env.getActiveProfiles());
-    if(bypass && profiles.contains("prod"))
-      throw new IllegalStateException("Development MFA bypass is prohibited in production");
-    if(bypass && !profiles.contains("dev"))
-      throw new IllegalStateException("Development MFA bypass requires the dev profile");
+    if(!secure && !profiles.contains("dev") && !profiles.contains("test"))
+      throw new IllegalStateException("Insecure session cookies are prohibited outside dev/test");
     return "ok";
   }
 
