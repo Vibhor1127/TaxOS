@@ -14,7 +14,13 @@ TaxOS must never become a single point of failure for the office. Existing tools
 | Voice agent failure | Staff phone calls |
 | Entire application failure | Exported client/deadline/worklist registers + existing office workflows |
 
-## To be defined and tested before production (M11 gate)
+## Early backup and restoration gates (from M1, not deferred to M11)
+
+- M1 includes automated encrypted database backup and a tested restore into a clean environment with the result recorded in project progress.
+- **No confidential client data may be processed before successful security and recovery gates** (Admin MFA enforcement, authorization/isolation tests, Guardian deny-path tests, backup + restore drill, secret scanning). Synthetic data only until those gates pass.
+- Restore drills repeat on a schedule and after major schema/infrastructure changes; a backup that has never been restored is treated as unproven.
+
+## To be completed before production (M11 gate)
 
 - Automated encrypted database + document backups, separate backup storage/credentials, retention.
 - Restore drills with recorded results; application rollback; migration recovery plans.
