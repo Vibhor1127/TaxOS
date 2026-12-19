@@ -57,6 +57,12 @@ public class OfficeController {
       return ResponseEntity.badRequest().body(Map.of("error","displayName_invalid"));
     if(req.clientType()!=null&&!Set.of("INDIVIDUAL","BUSINESS","TRUST","OTHER").contains(req.clientType()))
       return ResponseEntity.badRequest().body(Map.of("error","clientType_invalid"));
+    String norm=normalize(req.displayName());
+    var dupes=clients.findByNormalizedName(norm).stream().filter(c->canRead(p,c.id)).toList();
+    if(!dupes.isEmpty()&&!Boolean.TRUE.equals(req.confirmDuplicate())){
+      return ResponseEntity.status(409).body(Map.of("error","duplicate_candidate",
+        "candidates",dupes.stream().map(c->Map.of("id",c.id,"displayName",c.displayName)).toList()));
+    }
     String reqHash=SecretCrypto.hashToken(normalize(req.displayName())+"|"+req.clientType());
     UUID claimedClientId=UUID.randomUUID();
     if(idemKey!=null&&!idemKey.isBlank()){
@@ -67,15 +73,10 @@ public class OfficeController {
         var prior=jdbc.queryForMap("SELECT request_hash,response_ref FROM idempotency_key WHERE actor_id=? AND idem_key=?",p.userId(),idemKey);
         if(!reqHash.equals(prior.get("request_hash")))
           return ResponseEntity.status(409).body(Map.of("error","idempotency_conflict"));
-        return ResponseEntity.ok(Map.of("id",prior.get("response_ref"),"idempotentReplay",true));
+        UUID priorId=(UUID)prior.get("response_ref");
+        if(clients.findById(priorId).isEmpty()||!canRead(p,priorId)) return forbidden();
+        return ResponseEntity.ok(Map.of("id",priorId,"idempotentReplay",true));
       }
-    }
-    String norm=normalize(req.displayName());
-    var dupes=clients.findByNormalizedName(norm);
-    if(!dupes.isEmpty()&&!Boolean.TRUE.equals(req.confirmDuplicate())){
-      var visible=dupes.stream().filter(c->canRead(p,c.id)).toList();
-      return ResponseEntity.status(409).body(Map.of("error","duplicate_candidate",
-        "candidates",visible.stream().map(c->Map.of("id",c.id,"displayName",c.displayName)).toList()));
     }
     Office.Client c=new Office.Client(); c.id=claimedClientId; c.displayName=req.displayName().trim();
     c.normalizedName=norm; c.clientType=req.clientType()==null?"INDIVIDUAL":req.clientType();
@@ -97,7 +98,7 @@ public class OfficeController {
     String like="%"+normalize(q)+"%";
     var rows=p.isAdmin()
       ? jdbc.queryForList("SELECT id,display_name,client_type,status,synthetic FROM client WHERE normalized_name LIKE ? AND status<>'ARCHIVED' ORDER BY display_name LIMIT ? OFFSET ?",like,limit,offset)
-      : jdbc.queryForList("SELECT c.id,c.display_name,c.client_type,c.status,c.synthetic FROM client c JOIN resource_grant g ON g.resource_id=c.id AND g.resource_type='CLIENT' AND g.user_id=? WHERE c.normalized_name LIKE ? AND c.status<>'ARCHIVED' ORDER BY c.display_name LIMIT ? OFFSET ?",p.userId(),like,limit,offset);
+      : jdbc.queryForList("SELECT DISTINCT c.id,c.display_name,c.client_type,c.status,c.synthetic FROM client c JOIN resource_grant g ON g.resource_id=c.id AND g.resource_type='CLIENT' AND g.user_id=? WHERE c.normalized_name LIKE ? AND c.status<>'ARCHIVED' ORDER BY c.display_name LIMIT ? OFFSET ?",p.userId(),like,limit,offset);
     return ResponseEntity.ok(rows.stream().map(r->Map.of("id",String.valueOf(r.get("id")),
       "displayName",String.valueOf(r.get("display_name")),"clientType",String.valueOf(r.get("client_type")),
       "status",String.valueOf(r.get("status")),"synthetic",r.get("synthetic"))).toList());
@@ -157,8 +158,10 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     r.regType=req.regType(); r.identifierHash=SecretCrypto.hashToken(req.identifier().trim().toUpperCase(Locale.ROOT));
     r.identifierLast4=req.identifier().trim().substring(req.identifier().trim().length()-4);
     r.status="ACTIVE"; r.synthetic=true; r.createdAt=Instant.now();
-    try{ registrations.saveAndFlush(r); }
-    catch(Exception e){ return ResponseEntity.status(409).body(Map.of("error","duplicate_registration")); }
+    Integer exists=jdbc.queryForObject("SELECT count(*) FROM registration WHERE reg_type=? AND identifier_hash=?",
+      Integer.class,r.regType,r.identifierHash);
+    if(exists!=null&&exists>0) return ResponseEntity.status(409).body(Map.of("error","duplicate_registration"));
+    registrations.save(r);
     audit.record(p.userId(),"REGISTRATION_CREATE","SUCCESS",r.id.toString()); emit("REGISTRATION",r.id,"REGISTRATION_CREATED");
     return ResponseEntity.status(201).body(Map.of("id",r.id,"regType",r.regType,"identifierLast4",r.identifierLast4));
   }
@@ -210,9 +213,9 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
       ? jdbc.queryForObject("SELECT count(*) FROM client WHERE status<>'ARCHIVED'",Long.class)
       : jdbc.queryForObject("SELECT count(DISTINCT c.id) FROM client c JOIN resource_grant g ON g.resource_id=c.id AND g.resource_type='CLIENT' AND g.user_id=? WHERE c.status<>'ARCHIVED'",Long.class,p.userId());
     Long open=p.isAdmin()?tasks.countByStatus("OPEN")
-      : jdbc.queryForObject("SELECT count(*) FROM office_task WHERE assignee_id=? AND status='OPEN'",Long.class,p.userId());
+      : jdbc.queryForObject("SELECT count(*) FROM office_task t WHERE t.assignee_id=? AND t.status='OPEN' AND (t.client_id IS NULL OR EXISTS (SELECT 1 FROM resource_grant g WHERE g.user_id=? AND g.resource_type='CLIENT' AND g.resource_id=t.client_id))",Long.class,p.userId(),p.userId());
     Long done=p.isAdmin()?tasks.countByStatus("DONE")
-      : jdbc.queryForObject("SELECT count(*) FROM office_task WHERE assignee_id=? AND status='DONE'",Long.class,p.userId());
+      : jdbc.queryForObject("SELECT count(*) FROM office_task t WHERE t.assignee_id=? AND t.status='DONE' AND (t.client_id IS NULL OR EXISTS (SELECT 1 FROM resource_grant g WHERE g.user_id=? AND g.resource_type='CLIENT' AND g.resource_id=t.client_id))",Long.class,p.userId(),p.userId());
     return ResponseEntity.ok(Map.of("role",p.role(),"clients",clientCount,"openTasks",open,"doneTasks",done));
   }
 
@@ -231,11 +234,13 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     var c=clients.findById(id); if(c.isEmpty()) return ResponseEntity.notFound().build();
     if(!canWrite(p,id)) return forbidden();
-    if(req.displayName()!=null){ if(req.displayName().isBlank()||req.displayName().length()>200)
+    if(req.displayName()!=null&&(req.displayName().isBlank()||req.displayName().length()>200))
       return ResponseEntity.badRequest().body(Map.of("error","displayName_invalid"));
-      c.get().displayName=req.displayName().trim(); c.get().normalizedName=normalize(req.displayName()); }
-    if(req.status()!=null){ if(!Set.of("ACTIVE","ARCHIVED").contains(req.status()))
-      return ResponseEntity.badRequest().body(Map.of("error","status_invalid")); c.get().status=req.status(); }
+    if(req.status()!=null&&!Set.of("ACTIVE","ARCHIVED").contains(req.status()))
+      return ResponseEntity.badRequest().body(Map.of("error","status_invalid"));
+    if(req.displayName()!=null){ c.get().displayName=req.displayName().trim();
+      c.get().normalizedName=normalize(req.displayName()); }
+    if(req.status()!=null) c.get().status=req.status();
     c.get().updatedAt=Instant.now(); clients.save(c.get());
     audit.record(p.userId(),"CLIENT_UPDATE","SUCCESS",id.toString()); emit("CLIENT",id,"CLIENT_UPDATED");
     return ResponseEntity.ok(Map.of("id",id,"status",c.get().status));
@@ -250,9 +255,10 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     var t=tasks.findById(id); if(t.isEmpty()) return ResponseEntity.notFound().build();
     if(!p.isAdmin()&&!p.userId().equals(t.get().assigneeId)) return forbidden();
     if(t.get().clientId!=null&&!canWrite(p,t.get().clientId)) return forbidden();
+    if(req.priority()!=null&&!Set.of("LOW","NORMAL","HIGH","URGENT").contains(req.priority()))
+      return ResponseEntity.badRequest().body(Map.of("error","priority_invalid"));
     if(req.title()!=null) t.get().title=req.title();
-    if(req.priority()!=null){ if(!Set.of("LOW","NORMAL","HIGH","URGENT").contains(req.priority()))
-      return ResponseEntity.badRequest().body(Map.of("error","priority_invalid")); t.get().priority=req.priority(); }
+    if(req.priority()!=null) t.get().priority=req.priority();
     if(req.dueDate()!=null) t.get().dueDate=req.dueDate();
     t.get().updatedAt=Instant.now(); tasks.save(t.get());
     audit.record(p.userId(),"TASK_UPDATE","SUCCESS",id.toString()); emit("TASK",id,"TASK_UPDATED");
@@ -263,6 +269,7 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     var t=tasks.findById(id); if(t.isEmpty()) return ResponseEntity.notFound().build();
     if(!p.isAdmin()&&!p.userId().equals(t.get().assigneeId)) return forbidden();
+    if(t.get().clientId!=null&&!canWrite(p,t.get().clientId)) return forbidden();
     t.get().status="ARCHIVED"; t.get().updatedAt=Instant.now(); tasks.save(t.get());
     audit.record(p.userId(),"TASK_ARCHIVE","SUCCESS",id.toString()); emit("TASK",id,"TASK_ARCHIVED");
     return ResponseEntity.ok(Map.of("id",id,"status","ARCHIVED"));
@@ -298,5 +305,76 @@ if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.
     var rows=jdbc.queryForList("SELECT user_id,permission FROM resource_grant WHERE resource_type='CLIENT' AND resource_id=?",id);
     return ResponseEntity.ok(rows.stream().map(r->Map.of("userId",String.valueOf(r.get("user_id")),
       "permission",String.valueOf(r.get("permission")))).toList());
+  }
+
+  @PatchMapping("/api/businesses/{id}")
+  public ResponseEntity<?> updateBusiness(Authentication auth,@PathVariable UUID id,@RequestBody BusinessReq req){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    var b=businesses.findById(id); if(b.isEmpty()) return ResponseEntity.notFound().build();
+    if(!canWrite(p,b.get().clientId)) return forbidden();
+    if(req.legalName()!=null&&(req.legalName().isBlank()||req.legalName().length()>200))
+      return ResponseEntity.badRequest().body(Map.of("error","legalName_invalid"));
+    if(req.legalName()!=null) b.get().legalName=req.legalName();
+    if(req.tradeName()!=null) b.get().tradeName=req.tradeName();
+    businesses.save(b.get()); audit.record(p.userId(),"BUSINESS_UPDATE","SUCCESS",id.toString());
+    emit("BUSINESS",id,"BUSINESS_UPDATED");
+    return ResponseEntity.ok(Map.of("id",id,"legalName",b.get().legalName));
+  }
+  @DeleteMapping("/api/businesses/{id}")
+  public ResponseEntity<?> archiveBusiness(Authentication auth,@PathVariable UUID id){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    var b=businesses.findById(id); if(b.isEmpty()) return ResponseEntity.notFound().build();
+    if(!canWrite(p,b.get().clientId)) return forbidden();
+    b.get().status="ARCHIVED"; businesses.save(b.get());
+    audit.record(p.userId(),"BUSINESS_ARCHIVE","SUCCESS",id.toString()); emit("BUSINESS",id,"BUSINESS_ARCHIVED");
+    return ResponseEntity.ok(Map.of("id",id,"status","ARCHIVED"));
+  }
+  @PatchMapping("/api/contacts/{id}")
+  public ResponseEntity<?> updateContact(Authentication auth,@PathVariable UUID id,@RequestBody ContactReq req){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    var ct=contacts.findById(id); if(ct.isEmpty()) return ResponseEntity.notFound().build();
+    if(!canWrite(p,ct.get().clientId)) return forbidden();
+    if(req.name()!=null&&(req.name().isBlank()||req.name().length()>200))
+      return ResponseEntity.badRequest().body(Map.of("error","name_invalid"));
+    if(req.name()!=null) ct.get().name=req.name();
+    if(req.email()!=null) ct.get().email=req.email();
+    if(req.phone()!=null) ct.get().phone=req.phone();
+    contacts.save(ct.get()); audit.record(p.userId(),"CONTACT_UPDATE","SUCCESS",id.toString());
+    emit("CONTACT",id,"CONTACT_UPDATED");
+    return ResponseEntity.ok(Map.of("id",id,"name",ct.get().name));
+  }
+  @DeleteMapping("/api/registrations/{id}")
+  public ResponseEntity<?> archiveRegistration(Authentication auth,@PathVariable UUID id){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    var r=registrations.findById(id); if(r.isEmpty()) return ResponseEntity.notFound().build();
+    var b=businesses.findById(r.get().businessId);
+    if(b.isEmpty()||!canWrite(p,b.get().clientId)) return forbidden();
+    r.get().status="ARCHIVED"; registrations.save(r.get());
+    audit.record(p.userId(),"REGISTRATION_ARCHIVE","SUCCESS",id.toString());
+    emit("REGISTRATION",id,"REGISTRATION_ARCHIVED");
+    return ResponseEntity.ok(Map.of("id",id,"status","ARCHIVED"));
+  }
+  public record StaffReq(String username,String password,String role){}
+  @PostMapping("/api/admin/staff")
+  public ResponseEntity<?> createStaff(Authentication auth,@RequestBody StaffReq req){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    if(!p.isAdmin()) return forbidden();
+    if(req.username()==null||req.username().isBlank()||req.password()==null||req.password().length()<12
+        ||req.role()==null||!Set.of("ADMIN","STAFF").contains(req.role()))
+      return ResponseEntity.badRequest().body(Map.of("error","staff_invalid"));
+    UUID id=UUID.randomUUID();
+    jdbc.update("INSERT INTO app_user(id,username,password_hash,role) VALUES (?,?,?,?)",
+      id,req.username(),new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(12).encode(req.password()),req.role());
+    audit.record(p.userId(),"STAFF_CREATE","SUCCESS",id.toString()); emit("STAFF",id,"STAFF_CREATED");
+    return ResponseEntity.status(201).body(Map.of("id",id,"username",req.username(),"role",req.role()));
+  }
+  @PostMapping("/api/admin/staff/{id}/disable")
+  public ResponseEntity<?> disableStaff(Authentication auth,@PathVariable UUID id){
+    AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
+    if(!p.isAdmin()) return forbidden();
+    jdbc.update("UPDATE app_user SET enabled=FALSE WHERE id=?",id);
+    jdbc.update("UPDATE user_session SET revoked_at=now() WHERE user_id=? AND revoked_at IS NULL",id);
+    audit.record(p.userId(),"STAFF_DISABLE","SUCCESS",id.toString()); emit("STAFF",id,"STAFF_DISABLED");
+    return ResponseEntity.ok(Map.of("id",id,"enabled",false));
   }
 }
