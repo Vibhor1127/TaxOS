@@ -7,6 +7,15 @@ import {
   type ClientRow, type Dashboard, type GrantRow, type RegistrationRow, type StaffRow, type TaskRow,
 } from './api';
 
+function friendly(code: string): string {
+  if (code.includes('forbidden')) return 'You do not have permission for this action.';
+  if (code.includes('duplicate')) return 'A similar record already exists.';
+  if (code.includes('invalid')) return 'Please check the details entered and try again.';
+  if (code.includes('last_active_admin')) return 'The last active Admin cannot be disabled.';
+  if (code.includes('cannot_disable_self')) return 'You cannot disable your own account.';
+  return 'Something went wrong. Please retry; if it persists, contact the office Admin.';
+}
+
 export default function OfficeWorkspace({ role }: { role: string }) {
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [clients, setClients] = useState<ClientRow[]>([]);
@@ -30,6 +39,9 @@ export default function OfficeWorkspace({ role }: { role: string }) {
   const [taskDue, setTaskDue] = useState('');
   const [staffUser, setStaffUser] = useState('');
   const [staffPass, setStaffPass] = useState('');
+  const [page, setPage] = useState(0);
+  const [clientType, setClientType] = useState('INDIVIDUAL');
+  const [regType, setRegType] = useState('GSTIN');
   const detailSeq = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -58,7 +70,7 @@ export default function OfficeWorkspace({ role }: { role: string }) {
   }
   async function run(fn: () => Promise<void>) {
     setError('');
-    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'request_failed'); }
+    try { await fn(); } catch (e) { setError(friendly(e instanceof Error ? e.message : '')); }
   }
 
   const canWrite = detail?.access === 'WRITE';
@@ -70,6 +82,13 @@ export default function OfficeWorkspace({ role }: { role: string }) {
       <h2>Client directory</h2>
       <label>Search clients <input value={query} onChange={(e) => setQuery(e.target.value)} /></label>
       <button onClick={() => void run(async () => setClients(await searchClients(query)))}>Search</button>
+      <div>
+        <button disabled={page === 0} onClick={() => void run(async () => {
+          const p = page - 1; setPage(p); setClients(await searchClients(query, undefined, p)); })}>Previous page</button>
+        <span>Page {page + 1}</span>
+        <button disabled={clients.length < 20} onClick={() => void run(async () => {
+          const p = page + 1; setPage(p); setClients(await searchClients(query, undefined, p)); })}>Next page</button>
+      </div>
       {clients.length === 0 ? <p>No clients found.</p> : (
         <ul>{clients.map((c) => (
           <li key={c.id}>
@@ -86,15 +105,18 @@ export default function OfficeWorkspace({ role }: { role: string }) {
           </li>))}</ul>)}
       <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
         if (!idemKey.current) idemKey.current = crypto.randomUUID();
-        try { await createClient(newClient, false, idemKey.current); }
+        try { await createClient(newClient, false, idemKey.current, clientType); }
         catch (err) {
           if (err instanceof Error && err.message.includes('duplicate_candidate')
             && window.confirm('Possible duplicate client. Create anyway?'))
-            await createClient(newClient, true, idemKey.current);
+            await createClient(newClient, true, idemKey.current, clientType);
           else throw err;
         }
         idemKey.current = ''; setNewClient(''); await refresh();
       }); }}>
+        <label>Client type <select value={clientType} onChange={(e) => setClientType(e.target.value)}>
+          <option>INDIVIDUAL</option><option>BUSINESS</option><option>TRUST</option><option>OTHER</option>
+        </select></label>
         <label>New synthetic client <input value={newClient}
           onChange={(e) => { setNewClient(e.target.value); idemKey.current = ''; }} required /></label>
         <button type="submit">Add client</button>
@@ -138,7 +160,10 @@ export default function OfficeWorkspace({ role }: { role: string }) {
           </form>
           {bizId && (
             <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
-              await addRegistration(bizId, 'GSTIN', regId); setRegId(''); setRegs(await listRegistrations(bizId)); await refresh(); }); }}>
+              await addRegistration(bizId, regType, regId); setRegId(''); setRegs(await listRegistrations(bizId)); await refresh(); }); }}>
+              <label>Registration type <select value={regType} onChange={(e) => setRegType(e.target.value)}>
+                <option>GSTIN</option><option>PAN</option><option>TAN</option><option>IEC</option><option>OTHER</option>
+              </select></label>
               <label>Registration identifier <input value={regId} onChange={(e) => setRegId(e.target.value)} required /></label>
               <button type="submit" disabled={!canWrite}>Add registration</button>
             </form>)}
@@ -158,7 +183,7 @@ export default function OfficeWorkspace({ role }: { role: string }) {
       <h2>Tasks</h2>
       {tasks.length === 0 ? <p>No tasks.</p> : (
         <ul>{tasks.map((t) => (
-          <li key={t.id}>{t.title} — {t.status}
+          <li key={t.id}>{t.title} — {t.status} — {t.priority}{t.dueDate && t.dueDate !== 'null' ? ` — due ${t.dueDate}` : ''}
             {t.status === 'OPEN' && (
               <button onClick={() => void run(async () => { await completeTask(t.id); await refresh(); })}>
                 Complete</button>)}
@@ -184,7 +209,7 @@ export default function OfficeWorkspace({ role }: { role: string }) {
       {role === 'ADMIN' && (
         <div><h2>Staff</h2>
           <ul>{staff.map((s) => (
-            <li key={s.id}>{s.username} — {s.role}
+            <li key={s.id}>{s.username} — {s.role} — {s.enabled === false ? 'disabled' : 'enabled'}
               <button onClick={() => void run(async () => {
                 if (window.confirm(`Disable ${s.username}? Their sessions will be revoked.`)) {
                   await disableStaff(s.id); setStaff(await listStaff());
