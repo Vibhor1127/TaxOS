@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { confirmMfa, createClient, enrollMfa, completeTask, createTask, listClients, listTasks, login, logout, me, verifyMfa, type ClientRow, type Me, type TaskRow } from './api';
+import OfficeWorkspace from './OfficeWorkspace';
+import { confirmMfa, enrollMfa, login, logout, me, verifyMfa, type Me } from './api';
 
 // Secrets (password, TOTP secret, recovery codes) live only in component state
 // for the current step and are never written to browser storage.
@@ -12,17 +13,6 @@ export default function App() {
   const [otpauthUri, setOtpauthUri] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [clients, setClients] = useState<ClientRow[]>([]);
-  const [tasks, setTasks] = useState<TaskRow[]>([]);
-  const [newClient, setNewClient] = useState('');
-  const [newTask, setNewTask] = useState('');
-  useEffect(() => {
-    if (user?.state === 'ACTIVE') {
-      void listClients().then(setClients).catch(() => undefined);
-      void listTasks().then(setTasks).catch(() => undefined);
-    }
-  }, [user?.state]);
-
   useEffect(() => { void me().then(setUser); }, []);
 
   async function run(fn: () => Promise<void>) {
@@ -57,31 +47,9 @@ export default function App() {
     return (
       <main>
         <h1>TaxOS</h1>
-        <p>Signed in as {user.username} ({user.role}).</p>
-        <p>Milestone 2 client &amp; office core. Synthetic data only.</p>
-        <h2>Clients</h2>
-        <ul>{clients.map((c) => <li key={c.id}>{c.displayName} ({c.status})</li>)}</ul>
-        <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
-          try { await createClient(newClient); }
-          catch (e) { if (e instanceof Error && e.message.includes('duplicate_candidate')
-            && window.confirm('Possible duplicate client. Create anyway?')) await createClient(newClient, true);
-            else throw e; }
-          setNewClient(''); setClients(await listClients());
-        }); }}>
-          <label>New synthetic client <input value={newClient}
-            onChange={(e) => setNewClient(e.target.value)} required /></label>
-          <button type="submit">Add client</button>
-        </form>
-        <h2>Tasks</h2>
-        <ul>{tasks.map((t) => <li key={t.id}>{t.title} — {t.status}
-          {t.status === 'OPEN' && <button onClick={() => void run(async () => {
-            await completeTask(t.id); setTasks(await listTasks()); })}>Complete</button>}</li>)}</ul>
-        <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
-          await createTask(newTask); setNewTask(''); setTasks(await listTasks()); }); }}>
-          <label>New task <input value={newTask} onChange={(e) => setNewTask(e.target.value)} required /></label>
-          <button type="submit">Add task</button>
-        </form>
-        <button onClick={() => void run(async () => { await logout(); setUser(null); setClients([]); setTasks([]); })}>
+        <p>Signed in as {user.username} ({user.role}). Synthetic data only.</p>
+        <OfficeWorkspace key={user.username} role={user.role} />
+        <button onClick={() => void run(async () => { await logout(); setUser(null); })}>
           Log out
         </button>
         {error && <p role="alert">{error}</p>}
