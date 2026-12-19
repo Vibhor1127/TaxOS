@@ -14,29 +14,40 @@ class GuardianDecision {
   @Column(name="action_type",nullable=false) String actionType;
   @Column(nullable=false) String decision; @Column(nullable=false) String reason;
   @Column(name="created_at",insertable=false,updatable=false) Instant createdAt;
+  @Column(name="actor_id") UUID actorId;
+  @Column(name="resource_ref") String resourceRef;
+  @Column(name="policy_version") String policyVersion="guardian-policy-v1";
+  boolean simulation=true;
   protected GuardianDecision(){}
-  GuardianDecision(String c,String a,String d,String r){id=UUID.randomUUID();correlationId=c;actionType=a;decision=d;reason=r;}
+  GuardianDecision(String c,String a,String d,String r,UUID actor,String resource){
+    id=UUID.randomUUID();correlationId=c;actionType=a;decision=d;reason=r;actorId=actor;resourceRef=resource;}
 }
 interface GuardianDecisionRepository extends JpaRepository<GuardianDecision,UUID>{}
 
-/** Deterministic deny-by-default policy. No external provider is wired in M1,
- *  so every external action is denied; only internal no-op evaluation is allowed
- *  when not paused and explicitly authorized in the request context. */
+/** SIMULATION ONLY in M1. Client-supplied flags are never authorization evidence.
+ *  Unknown actions deny by default; known external actions deny (no provider wired);
+ *  only registered internal simulation actions may ALLOW. Real decisions must derive
+ *  authority from trusted server-side records (future milestones). */
 @Service
 public class GuardianService {
   private final GuardianSettingRepository settings; private final GuardianDecisionRepository decisions;
   GuardianService(GuardianSettingRepository s,GuardianDecisionRepository d){settings=s;decisions=d;}
-  public record Evaluation(String actionType, boolean authorized, boolean external) {}
-  public record Result(String decision, String reason) {}
+  public record Evaluation(String actionType, String resourceRef, UUID actorId) {}
+  public record Result(String decision, String reason, boolean simulation, String policyVersion) {}
+  static final java.util.Set<String> KNOWN_INTERNAL=java.util.Set.of("INTERNAL_NOOP");
+  static final java.util.Set<String> KNOWN_EXTERNAL=java.util.Set.of(
+    "EMAIL_SEND","WHATSAPP_SEND","VOICE_CALL","PORTAL_SUBMIT");
   public Result evaluate(Evaluation e){
     boolean paused=settings.findById(1).map(s->s.emergencyPaused).orElse(true);
     Result r;
-    if(paused) r=new Result("DENY","Emergency pause is active");
-    else if(e.external()) r=new Result("DENY","No external provider is authorized in Milestone 1");
-    else if(!e.authorized()) r=new Result("DENY","No valid authorization (deny by default)");
-    else r=new Result("ALLOW","Internal action with valid authorization");
+    if(paused) r=new Result("DENY","Emergency pause is active",true,"guardian-policy-v1");
+    else if(KNOWN_EXTERNAL.contains(e.actionType()))
+      r=new Result("DENY","External actions are not authorized in Milestone 1 (simulation)",true,"guardian-policy-v1");
+    else if(!KNOWN_INTERNAL.contains(e.actionType()))
+      r=new Result("DENY","Unknown action denied by default (simulation)",true,"guardian-policy-v1");
+    else r=new Result("ALLOW","Registered internal simulation action",true,"guardian-policy-v1");
     String cid=MDC.get("correlationId"); if(cid==null) cid=UUID.randomUUID().toString();
-    decisions.save(new GuardianDecision(cid,e.actionType(),r.decision(),r.reason()));
+    decisions.save(new GuardianDecision(cid,e.actionType(),r.decision(),r.reason(),e.actorId(),e.resourceRef()));
     return r;
   }
   public void setPaused(boolean paused){
