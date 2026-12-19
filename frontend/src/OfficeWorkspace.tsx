@@ -62,7 +62,7 @@ export default function OfficeWorkspace({ role }: { role: string }) {
 
   async function refresh() {
     const seq = ++detailSeq.current;
-    const [c, tk, d] = await Promise.all([searchClients(query), listTasks(), getDashboard()]);
+    const [c, tk, d] = await Promise.all([searchClients(query, undefined, page), listTasks(), getDashboard()]);
     if (detailSeq.current !== seq) return;
     setClients(c); setTasks(tk); setDash(d);
     if (selected) { const det = await getClient(selected);
@@ -81,7 +81,7 @@ export default function OfficeWorkspace({ role }: { role: string }) {
       {dash && <p>Dashboard ({dash.role}): {dash.clients} clients, {dash.openTasks} open tasks, {dash.doneTasks} done.</p>}
       <h2>Client directory</h2>
       <label>Search clients <input value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-      <button onClick={() => void run(async () => setClients(await searchClients(query)))}>Search</button>
+      <button onClick={() => void run(async () => { setPage(0); setClients(await searchClients(query, undefined, 0)); })}>Search</button>
       <div>
         <button disabled={page === 0} onClick={() => void run(async () => {
           const p = page - 1; setPage(p); setClients(await searchClients(query, undefined, p)); })}>Previous page</button>
@@ -101,7 +101,8 @@ export default function OfficeWorkspace({ role }: { role: string }) {
               if (role === 'ADMIN') { const g = await listGrants(c.id); if (detailSeq.current === seq) setGrants(g); }
             })}>
               {c.displayName}</button> ({c.status})
-            <button onClick={() => void run(async () => { await archiveClient(c.id); await refresh(); })}>Archive</button>
+            {(role === 'ADMIN' || (detail?.id === c.id && canWrite)) && (
+              <button onClick={() => void run(async () => { await archiveClient(c.id); await refresh(); })}>Archive</button>)}
           </li>))}</ul>)}
       <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
         if (!idemKey.current) idemKey.current = crypto.randomUUID();
@@ -183,7 +184,7 @@ export default function OfficeWorkspace({ role }: { role: string }) {
       <h2>Tasks</h2>
       {tasks.length === 0 ? <p>No tasks.</p> : (
         <ul>{tasks.map((t) => (
-          <li key={t.id}>{t.title} — {t.status} — {t.priority}{t.dueDate && t.dueDate !== 'null' ? ` — due ${t.dueDate}` : ''}
+          <li key={t.id}>{t.title} — {t.status} — {t.priority} — assignee: {staff.find((s) => s.id === t.assigneeId)?.username ?? 'me'}{t.dueDate && t.dueDate !== 'null' ? ` — due ${t.dueDate}` : ''}
             {t.status === 'OPEN' && (
               <button onClick={() => void run(async () => { await completeTask(t.id); await refresh(); })}>
                 Complete</button>)}
