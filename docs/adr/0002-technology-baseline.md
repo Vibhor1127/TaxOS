@@ -14,3 +14,16 @@
 **Consequences:** Current, supported stack with long runway; Spring Boot 4.x/Jackson 3/Jakarta EE 11 changes must be respected (no copying Boot 3 tutorials blindly); dependency upgrades are deliberate, tested changes.
 
 **Alternatives rejected:** Java 21 (shorter runway for greenfield), PostgreSQL 19.0 immediately (brand-new major for a confidentiality-critical system), Gradle (no advantage here), installing the full proposed frontend dependency list up front.
+
+## Official sources recorded (19 Dec 2026) and M1 compatibility verification
+
+- Spring Boot system requirements: https://docs.spring.io/spring-boot/4.0/system-requirements.html (verify the 4.2.x page at scaffold time)
+- PostgreSQL versioning/support policy: https://www.postgresql.org/support/versioning/
+- Flyway PostgreSQL support: https://documentation.red-gate.com/flyway/reference/database-driver-reference/postgresql-database
+- springdoc-openapi (Boot 4.x ↔ springdoc 3.x): https://github.com/springdoc/springdoc-openapi and https://springdoc.org/modules.html
+- React versions: https://react.dev/versions
+- TypeScript handbook/download: https://www.typescriptlang.org/docs/tutorial.html
+- Vite guide: https://vite.dev/llms-full.txt (guide content; verify Node/plugin requirements in the current Vite guide at scaffold time)
+- Package versions were also checked against the npm registry (`npm view`) on 19 Dec 2026.
+
+During M1, before locking exact versions, verify compatibility as a matrix — Spring Boot ↔ Java 25, Boot-managed Flyway + `flyway-database-postgresql` ↔ PostgreSQL 18, springdoc-openapi 3.x ↔ Boot 4.2.x, React ↔ TypeScript ↔ Vite/plugin-react ↔ Node 24 — by building and running the scaffold and its tests. Record the locked matrix and any incompatibility in this ADR/project progress; do not silently downgrade security-relevant components to force compatibility.
