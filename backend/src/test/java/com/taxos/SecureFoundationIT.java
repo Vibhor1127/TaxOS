@@ -1,0 +1,194 @@
+package com.taxos;
+
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** Full-stack security foundation test on real PostgreSQL 18 (Testcontainers).
+ *  Roles: Flyway migrates as taxos_migration; app runs as taxos_runtime. */
+@SpringBootTest(properties = {
+    "taxos.cookie-secure=false",
+    "taxos.session.cookie-secure=false",
+    "taxos.seed.synthetic-enabled=false"
+})
+@AutoConfigureMockMvc
+@Testcontainers
+class SecureFoundationIT {
+
+    @Container
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:18")
+            .withDatabaseName("taxos").withUsername("postgres").withPassword("postgres-test-only");
+
+    static UUID sampleId;
+    static UUID staffId;
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry registry) throws Exception {
+        postgres.start();
+        try (Connection c = DriverManager.getConnection(postgres.getJdbcUrl(), "postgres", "postgres-test-only");
+             Statement st = c.createStatement()) {
+            st.execute("CREATE ROLE taxos_migration LOGIN PASSWORD 'migration-test-only'");
+            st.execute("CREATE ROLE taxos_runtime LOGIN PASSWORD 'runtime-test-only'");
+            st.execute("CREATE ROLE taxos_maintenance LOGIN PASSWORD 'maintenance-test-only'");
+            st.execute("ALTER SCHEMA public OWNER TO taxos_migration");
+            st.execute("GRANT CONNECT ON DATABASE taxos TO taxos_runtime, taxos_maintenance");
+        }
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", () -> "taxos_runtime");
+        registry.add("spring.datasource.password", () -> "runtime-test-only");
+        registry.add("spring.flyway.user", () -> "taxos_migration");
+        registry.add("spring.flyway.password", () -> "migration-test-only");
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PasswordEncoder encoder;
+
+    @BeforeEach
+    void seedSynthetic() {
+        jdbc.update("DELETE FROM resource_grant");
+        jdbc.update("DELETE FROM sample_resource");
+        jdbc.update("DELETE FROM user_session");
+        jdbc.update("DELETE FROM mfa_recovery_code");
+        jdbc.update("DELETE FROM mfa_credential");
+        jdbc.update("DELETE FROM app_user");
+        jdbc.update("UPDATE guardian_setting SET emergency_paused=FALSE");
+        UUID adminId = UUID.randomUUID(); staffId = UUID.randomUUID(); sampleId = UUID.randomUUID();
+        jdbc.update("INSERT INTO app_user(id,username,password_hash,role) VALUES (?,?,?,'ADMIN')",
+                adminId, "admin.synthetic", encoder.encode("Synthetic-Admin-Only-1!"));
+        jdbc.update("INSERT INTO app_user(id,username,password_hash,role) VALUES (?,?,?,'STAFF')",
+                staffId, "staff.synthetic", encoder.encode("Synthetic-Staff-Only-1!"));
+        jdbc.update("INSERT INTO sample_resource(id,name,state,synthetic) VALUES (?,'SYNTHETIC sample','DRAFT',TRUE)", sampleId);
+    }
+
+    private MvcResult login(String user, String pass) throws Exception {
+        return mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"" + user + "\",\"password\":\"" + pass + "\"}"))
+                .andExpect(status().isOk()).andReturn();
+    }
+    private Cookie cookie(MvcResult r, String name) {
+        Cookie c = r.getResponse().getCookie(name);
+        assertNotNull(c, name + " cookie");
+        return c;
+    }
+
+    @Test
+    void unauthenticatedDeniedAndStaffLoginWorksWithSecureCookieFlags() throws Exception {
+        mvc.perform(get("/api/sample-resources/" + sampleId)).andExpect(status().isUnauthorized());
+        MvcResult r = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        String setCookie = String.join(";", r.getResponse().getHeaders("Set-Cookie"));
+        assertTrue(setCookie.contains("HttpOnly"), setCookie);
+        assertTrue(setCookie.contains("SameSite=Lax"), setCookie);
+        mvc.perform(get("/api/auth/me").cookie(cookie(r, "TAXOS_SESSION")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("STAFF"));
+    }
+
+    @Test
+    void resourceGrantEnforcedAndCsrfRequired() throws Exception {
+        MvcResult r = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        Cookie session = cookie(r, "TAXOS_SESSION"); Cookie csrf = cookie(r, "TAXOS_CSRF");
+        // No grant -> 403
+        mvc.perform(get("/api/sample-resources/" + sampleId).cookie(session)).andExpect(status().isForbidden());
+        jdbc.update("INSERT INTO resource_grant(id,user_id,resource_type,resource_id,permission) VALUES (?,?, 'SAMPLE',?,'READ')",
+                UUID.randomUUID(), staffId, sampleId);
+        mvc.perform(get("/api/sample-resources/" + sampleId).cookie(session)).andExpect(status().isOk());
+        // Staff cannot do admin action; mutation without CSRF header denied
+        mvc.perform(post("/api/admin/sample-resources/" + sampleId + "/advance").cookie(session))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/logout").cookie(session)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/logout").cookie(session).header("X-CSRF-Token", csrf.getValue()))
+                .andExpect(status().isOk());
+        // Session revoked after logout
+        mvc.perform(get("/api/auth/me").cookie(session)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void adminMustEnrollMfaThenTotpAndRecoveryWork() throws Exception {
+        MvcResult r = login("admin.synthetic", "Synthetic-Admin-Only-1!");
+        assertTrue(r.getResponse().getContentAsString().contains("MFA_ENROLLMENT_REQUIRED"));
+        Cookie session = cookie(r, "TAXOS_SESSION"); Cookie csrf = cookie(r, "TAXOS_CSRF");
+        // Blocked from non-auth endpoints until MFA enrolled
+        mvc.perform(get("/api/sample-resources/" + sampleId).cookie(session)).andExpect(status().isForbidden());
+        MvcResult enroll = mvc.perform(post("/api/auth/mfa/enroll").cookie(session)
+                        .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"Synthetic-Admin-Only-1!\"}"))
+                .andExpect(status().isOk()).andReturn();
+        String body = enroll.getResponse().getContentAsString();
+        String secret = body.replaceAll(".*\"secret\":\"([A-Z2-7]+)\".*", "$1");
+        String code = com.taxos.identity.Totp.codeAt(secret, System.currentTimeMillis() / 1000);
+        MvcResult confirm = mvc.perform(post("/api/auth/mfa/enroll/confirm").cookie(session)
+                        .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"" + code + "\"}"))
+                .andExpect(status().isOk()).andReturn();
+        assertTrue(confirm.getResponse().getContentAsString().contains("recoveryCodes"));
+        // Next login requires MFA challenge; TOTP verifies
+        MvcResult r2 = login("admin.synthetic", "Synthetic-Admin-Only-1!");
+        assertTrue(r2.getResponse().getContentAsString().contains("MFA_PENDING"));
+        Cookie s2 = cookie(r2, "TAXOS_SESSION"); Cookie c2 = cookie(r2, "TAXOS_CSRF");
+        String code2 = com.taxos.identity.Totp.codeAt(secret, System.currentTimeMillis() / 1000);
+        MvcResult verified = mvc.perform(post("/api/auth/mfa/verify").cookie(s2)
+                        .header("X-CSRF-Token", c2.getValue()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"" + code2 + "\"}"))
+                .andExpect(status().isOk()).andReturn();
+        Cookie s3 = cookie(verified, "TAXOS_SESSION");
+        mvc.perform(get("/api/sample-resources/" + sampleId).cookie(s3)).andExpect(status().isOk());
+        // Guardian: deny external + deny-by-default + emergency pause
+        Cookie csrf3 = cookie(verified, "TAXOS_CSRF");
+        mvc.perform(post("/api/guardian/evaluate").cookie(s3).header("X-CSRF-Token", csrf3.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"actionType\":\"WHATSAPP_SEND\",\"authorized\":true,\"external\":true}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("DENY"));
+        mvc.perform(post("/api/guardian/emergency-pause").cookie(s3).header("X-CSRF-Token", csrf3.getValue())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paused\":true}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/guardian/evaluate").cookie(s3).header("X-CSRF-Token", csrf3.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"actionType\":\"INTERNAL\",\"authorized\":true,\"external\":false}"))
+                .andExpect(jsonPath("$.decision").value("DENY"));
+    }
+
+    @Test
+    void auditAppendOnlyForRuntimeRoleAndLoginThrottling() throws Exception {
+        login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        Integer audits = jdbc.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='LOGIN'", Integer.class);
+        assertTrue(audits != null && audits >= 1);
+        assertThrows(Exception.class, () -> jdbc.update("UPDATE audit_event SET detail='tampered'"));
+        assertThrows(Exception.class, () -> jdbc.update("DELETE FROM audit_event"));
+        assertThrows(Exception.class, () -> jdbc.execute("CREATE TABLE evil(id int)"));
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"username\":\"staff.synthetic\",\"password\":\"wrong\"}"));
+        }
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"staff.synthetic\",\"password\":\"Synthetic-Staff-Only-1!\"}"))
+                .andExpect(status().is(423));
+    }
+
+    @Test
+    void healthAndOpenApiAvailable() throws Exception {
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        MvcResult r = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        mvc.perform(get("/api/openapi").cookie(cookie(r, "TAXOS_SESSION"))).andExpect(status().isOk());
+    }
+}
