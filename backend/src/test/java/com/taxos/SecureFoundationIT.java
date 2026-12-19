@@ -244,6 +244,7 @@ class SecureFoundationIT {
                 .replaceAll(".*\"recoveryCodes\":\\[\"([^\"]+)\".*", "$1");
         // Replay of the confirmation code must be rejected.
         MvcResult r2 = login("admin.synthetic", "Synthetic-Admin-Only-1!");
+        // (counter already consumed at confirm; no system-clock dependence)
         Cookie s2 = cookie(r2, "TAXOS_SESSION"); Cookie c2 = cookie(r2, "TAXOS_CSRF");
         mvc.perform(post("/api/auth/mfa/verify").cookie(s2).header("X-CSRF-Token", c2.getValue())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -322,5 +323,64 @@ class SecureFoundationIT {
 
     private void loginQuietly() {
         try { login("staff.synthetic", "Synthetic-Staff-Only-1!"); } catch (Exception ignored) { }
+    }
+
+    @Test
+    void concurrentMfaVerifyExactlyOneSucceedsAndFreshCodeAccepted() throws Exception {
+        // Enroll admin.
+        MvcResult r = login("admin.synthetic", "Synthetic-Admin-Only-1!");
+        Cookie session = cookie(r, "TAXOS_SESSION"); Cookie csrf = cookie(r, "TAXOS_CSRF");
+        MvcResult enroll = mvc.perform(post("/api/auth/mfa/enroll").cookie(session)
+                        .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"Synthetic-Admin-Only-1!\"}"))
+                .andExpect(status().isOk()).andReturn();
+        String secret = enroll.getResponse().getContentAsString()
+                .replaceAll(".*\"secret\":\"([A-Z2-7]+)\".*", "$1");
+        String code = com.taxos.identity.Totp.codeAt(secret, System.currentTimeMillis() / 1000);
+        mvc.perform(post("/api/auth/mfa/enroll/confirm").cookie(session)
+                        .header("X-CSRF-Token", csrf.getValue()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"" + code + "\"}"))
+                .andExpect(status().isOk());
+        // Deterministically make the same code "fresh" again (counter-1), avoiding
+        // wall-clock window races: first concurrent batch -> exactly one success,
+        // subsequent reuse -> replay rejection.
+        jdbc.update("UPDATE mfa_credential SET last_used_counter = last_used_counter - 1");
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(6);
+        var futures = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+        for (int i = 0; i < 6; i++) {
+            futures.add(pool.submit(() -> {
+                MvcResult lr = login("admin.synthetic", "Synthetic-Admin-Only-1!");
+                Cookie s = cookie(lr, "TAXOS_SESSION"); Cookie c = cookie(lr, "TAXOS_CSRF");
+                return mvc.perform(post("/api/auth/mfa/verify").cookie(s)
+                                .header("X-CSRF-Token", c.getValue())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"code\":\"" + code + "\"}"))
+                        .andReturn().getResponse().getStatus();
+            }));
+        }
+        long ok = 0;
+        for (var f : futures) { if (f.get() == 200) ok++; }
+        pool.shutdown();
+        assertEquals(1, ok, "exactly one concurrent MFA verification may succeed");
+    }
+
+    @Test
+    void concurrentAuditAppendsKeepChainValid() throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        for (int i = 0; i < 16; i++) {
+            futures.add(pool.submit(() -> { loginQuietly(); return null; }));
+        }
+        for (var f : futures) f.get();
+        pool.shutdown();
+        Integer dupSeq = jdbc.queryForObject(
+            "SELECT count(*) FROM (SELECT seq FROM audit_event WHERE seq IS NOT NULL "
+            + "GROUP BY seq HAVING count(*) > 1) d", Integer.class);
+        assertEquals(0, dupSeq);
+        Integer broken = jdbc.queryForObject(
+            "SELECT count(*) FROM audit_event a WHERE a.entry_hash IS NOT NULL AND a.prev_hash <> 'GENESIS' "
+            + "AND NOT EXISTS (SELECT 1 FROM audit_event b WHERE b.entry_hash = a.prev_hash AND b.seq < a.seq)",
+            Integer.class);
+        assertEquals(0, broken);
     }
 }
