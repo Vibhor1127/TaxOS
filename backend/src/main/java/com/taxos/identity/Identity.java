@@ -14,7 +14,12 @@ class AppUser {
   protected AppUser(){}
   AppUser(String u,String p,String r){id=UUID.randomUUID();username=u;passwordHash=p;role=r;}
 }
-interface AppUserRepository extends JpaRepository<AppUser,UUID>{ Optional<AppUser> findByUsername(String u); }
+interface AppUserRepository extends JpaRepository<AppUser,UUID>{
+  Optional<AppUser> findByUsername(String u);
+  @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+  @org.springframework.data.jpa.repository.Query("SELECT u FROM AppUser u WHERE u.username=:u")
+  Optional<AppUser> findByUsernameForUpdate(@org.springframework.data.repository.query.Param("u") String u);
+}
 
 @Entity @Table(name="user_session")
 class UserSession {
@@ -48,7 +53,11 @@ class MfaCredential {
   protected MfaCredential(){}
   MfaCredential(UUID u,String pending){userId=u;secretEncrypted="";pendingSecretEncrypted=pending;}
 }
-interface MfaCredentialRepository extends JpaRepository<MfaCredential,UUID>{}
+interface MfaCredentialRepository extends JpaRepository<MfaCredential,UUID>{
+  @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+  @org.springframework.data.jpa.repository.Query("SELECT c FROM MfaCredential c WHERE c.userId=:u")
+  Optional<MfaCredential> findByIdForUpdate(@org.springframework.data.repository.query.Param("u") UUID u);
+}
 
 @Entity @Table(name="mfa_recovery_code")
 class RecoveryCode {
@@ -62,6 +71,10 @@ class RecoveryCode {
 interface RecoveryCodeRepository extends JpaRepository<RecoveryCode,UUID>{
   java.util.List<RecoveryCode> findByUserIdAndUsedAtIsNull(UUID u);
   void deleteByUserId(UUID u);
+  @org.springframework.data.jpa.repository.Modifying
+  @org.springframework.data.jpa.repository.Query(
+    "UPDATE UserSession s SET s.revokedAt=CURRENT_TIMESTAMP WHERE s.userId=:u AND s.revokedAt IS NULL")
+  int revokeAllActive(@org.springframework.data.repository.query.Param("u") UUID u);
   /** Atomic single-use consumption: exactly one concurrent caller wins. */
   @org.springframework.data.jpa.repository.Modifying
   @org.springframework.data.jpa.repository.Query(
