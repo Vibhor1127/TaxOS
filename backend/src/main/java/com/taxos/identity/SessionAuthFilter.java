@@ -14,7 +14,10 @@ public class SessionAuthFilter extends OncePerRequestFilter {
   public static final String SESSION_COOKIE="TAXOS_SESSION";
   public static final String CSRF_COOKIE="TAXOS_CSRF";
   private final UserSessionRepository sessions; private final AppUserRepository users;
-  SessionAuthFilter(UserSessionRepository s,AppUserRepository u){sessions=s;users=u;}
+  private final String allowedOrigin;
+  SessionAuthFilter(UserSessionRepository s,AppUserRepository u,
+      @org.springframework.beans.factory.annotation.Value("${taxos.allowed-origin:}") String allowedOrigin){
+    sessions=s;users=u;this.allowedOrigin=allowedOrigin;}
 
   @Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
       throws ServletException,IOException {
@@ -27,8 +30,20 @@ public class SessionAuthFilter extends OncePerRequestFilter {
       String origin=req.getHeader("Origin");
       if(origin!=null){
         try{
-          String originHost=java.net.URI.create(origin).getHost();
-          if(originHost==null||!originHost.equalsIgnoreCase(req.getServerName())){
+          java.net.URI o=java.net.URI.create(origin);
+          boolean ok;
+          if(allowedOrigin!=null&&!allowedOrigin.isBlank()){
+            java.net.URI a=java.net.URI.create(allowedOrigin);
+            int oPort=o.getPort()==-1?("https".equals(o.getScheme())?443:80):o.getPort();
+            int aPort=a.getPort()==-1?("https".equals(a.getScheme())?443:80):a.getPort();
+            ok=a.getScheme().equalsIgnoreCase(o.getScheme())
+              &&a.getHost().equalsIgnoreCase(o.getHost())&&aPort==oPort;
+          } else {
+            ok=o.getHost()!=null&&o.getHost().equalsIgnoreCase(req.getServerName())
+              &&(o.getPort()==-1||o.getPort()==req.getServerPort())
+              &&req.getScheme().equalsIgnoreCase(o.getScheme());
+          }
+          if(!ok){
             res.setStatus(403);res.setContentType("application/json");
             res.getWriter().write("{\"error\":\"cross_origin_denied\"}");return;
           }
