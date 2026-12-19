@@ -87,6 +87,9 @@ class SecureFoundationIT {
     @BeforeEach
     void seedSynthetic() {
         jdbc.update("DELETE FROM resource_grant");
+        jdbc.update("DELETE FROM idempotency_key"); jdbc.update("DELETE FROM outbox_event");
+        jdbc.update("DELETE FROM office_task"); jdbc.update("DELETE FROM registration");
+        jdbc.update("DELETE FROM contact"); jdbc.update("DELETE FROM business"); jdbc.update("DELETE FROM client");
         jdbc.update("DELETE FROM sample_resource");
         jdbc.update("DELETE FROM user_session");
         jdbc.update("DELETE FROM mfa_recovery_code");
@@ -402,5 +405,57 @@ class SecureFoundationIT {
             + "AND NOT EXISTS (SELECT 1 FROM audit_event b WHERE b.entry_hash = a.prev_hash AND b.seq < a.seq)",
             Integer.class);
         assertEquals(0, broken);
+    }
+
+    @Test
+    void m2ClientIsolationDuplicateIdempotencyAndTasks() throws Exception {
+        MvcResult staff = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        Cookie ss = cookie(staff, "TAXOS_SESSION"); Cookie sc = cookie(staff, "TAXOS_CSRF");
+        String body = "{\"displayName\":\"Synthetic Client One\",\"clientType\":\"INDIVIDUAL\"}";
+        MvcResult created = mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .header("Idempotency-Key", "m2-test-1").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isCreated()).andReturn();
+        String clientId = created.getResponse().getContentAsString()
+            .replaceAll(".*\"id\":\"([0-9a-f-]{36})\".*", "$1");
+        // Idempotent replay returns same id; duplicate name without confirm -> 409
+        mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .header("Idempotency-Key", "m2-test-1").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(clientId));
+        mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("duplicate_candidate"));
+        // Creator staff has no grant yet -> isolation denies read; grant then allows
+        mvc.perform(get("/api/clients/" + clientId).cookie(ss)).andExpect(status().isForbidden());
+        jdbc.update("INSERT INTO resource_grant(id,user_id,resource_type,resource_id,permission) VALUES (?,?, 'CLIENT',?,'READ')",
+                UUID.randomUUID(), staffId, UUID.fromString(clientId));
+        mvc.perform(get("/api/clients/" + clientId).cookie(ss)).andExpect(status().isOk());
+        // Business + registration (identifier hashed, last4 only)
+        MvcResult biz = mvc.perform(post("/api/clients/" + clientId + "/businesses").cookie(ss)
+                .header("X-CSRF-Token", sc.getValue()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"legalName\":\"Synthetic Traders\"}"))
+            .andExpect(status().isCreated()).andReturn();
+        String bizId = biz.getResponse().getContentAsString()
+            .replaceAll(".*\"id\":\"([0-9a-f-]{36})\".*", "$1");
+        mvc.perform(post("/api/businesses/" + bizId + "/registrations").cookie(ss)
+                .header("X-CSRF-Token", sc.getValue()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"regType\":\"GSTIN\",\"identifier\":\"09SYNTHETIC1234\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.identifierLast4").value("1234"));
+        Integer rawLeak = jdbc.queryForObject(
+            "SELECT count(*) FROM registration WHERE identifier_hash LIKE '%SYNTHETIC%'", Integer.class);
+        assertEquals(0, rawLeak);
+        // Task lifecycle + outbox rows written transactionally
+        MvcResult task = mvc.perform(post("/api/tasks").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"Synthetic task\",\"clientId\":\"" + clientId + "\"}"))
+            .andExpect(status().isCreated()).andReturn();
+        String taskId = task.getResponse().getContentAsString()
+            .replaceAll(".*\"id\":\"([0-9a-f-]{36})\".*", "$1");
+        mvc.perform(post("/api/tasks/" + taskId + "/complete").cookie(ss).header("X-CSRF-Token", sc.getValue()))
+            .andExpect(status().isOk());
+        Integer outboxRows = jdbc.queryForObject("SELECT count(*) FROM outbox_event", Integer.class);
+        assertTrue(outboxRows >= 3, "outbox events: " + outboxRows);
+        // Staff denied staff directory; dashboard works
+        mvc.perform(get("/api/staff").cookie(ss)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/dashboard").cookie(ss)).andExpect(status().isOk());
     }
 }
