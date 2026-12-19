@@ -12,8 +12,9 @@ public class SecretCrypto {
   private final byte[] key;
   SecretCrypto(@Value("${taxos.mfa.encryption-key:}") String configured, Environment env){
     if(configured!=null&&!configured.isBlank()) key=Base64.getDecoder().decode(configured);
-    else if(Arrays.asList(env.getActiveProfiles()).contains("prod"))
-      throw new IllegalStateException("TAXOS_MFA_ENCRYPTION_KEY is required in prod");
+    else if(!Arrays.asList(env.getActiveProfiles()).contains("dev")
+        && !Arrays.asList(env.getActiveProfiles()).contains("test"))
+      throw new IllegalStateException("TAXOS_MFA_ENCRYPTION_KEY is required outside dev/test");
     else key=sha256("SYNTHETIC-DEV-ONLY-TAXOS-MFA-KEY");
     if(key.length!=32) throw new IllegalStateException("MFA encryption key must be 32 bytes");
   }
