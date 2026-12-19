@@ -14,8 +14,8 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   return fetch(path, { ...init, headers, credentials: 'same-origin' });
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+async function postJson<T>(path: string, body: unknown, method = 'POST', headers?: Record<string,string>): Promise<T> {
+  const res = await apiFetch(path, { method, body: JSON.stringify(body), headers });
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error ?? `request_failed_${res.status}`);
@@ -45,11 +45,39 @@ export async function listClients(): Promise<ClientRow[]> {
   const res = await apiFetch('/api/clients'); if (!res.ok) throw new Error('clients_failed');
   const d=await res.json(); return Array.isArray(d)?d:[];
 }
-export const createClient = (displayName: string, confirmDuplicate = false) =>
-  postJson<{ id: string }>('/api/clients', { displayName, clientType: 'INDIVIDUAL', confirmDuplicate });
+export const createClient = (displayName: string, confirmDuplicate = false, idempotencyKey?: string) =>
+  postJson<{ id: string }>('/api/clients', { displayName, clientType: 'INDIVIDUAL', confirmDuplicate },
+    'POST', idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined);
 export const createTask = (title: string) => postJson<{ id: string }>('/api/tasks', { title });
 export const completeTask = (id: string) => postJson<{ status: string }>(`/api/tasks/${id}/complete`, {});
 export async function listTasks(): Promise<TaskRow[]> {
   const res = await apiFetch('/api/tasks'); if (!res.ok) throw new Error('tasks_failed');
   const d=await res.json(); return Array.isArray(d)?d:[];
 }
+
+export interface Dashboard { role: string; clients: number; openTasks: number; doneTasks: number }
+export interface StaffRow { id: string; username: string; role: string }
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await apiFetch(path, { signal }); if (!res.ok) throw new Error(`request_failed_${res.status}`);
+  return res.json() as Promise<T>;
+}
+export const getDashboard = (s?: AbortSignal) => getJson<Dashboard>('/api/dashboard', s);
+export const searchClients = async (q: string, s?: AbortSignal): Promise<ClientRow[]> => {
+  const d = await getJson<ClientRow[]>(`/api/clients?q=${encodeURIComponent(q)}`, s);
+  return Array.isArray(d) ? d : [];
+};
+export const getClient = (id: string, s?: AbortSignal) =>
+  getJson<{ id: string; displayName: string; businesses: { id: string; legalName: string }[];
+    contacts: { id: string; name: string }[] }>(`/api/clients/${id}`, s);
+export const addBusiness = (clientId: string, legalName: string) =>
+  postJson(`/api/clients/${clientId}/businesses`, { legalName });
+export const addContact = (clientId: string, name: string) =>
+  postJson(`/api/clients/${clientId}/contacts`, { name });
+export const addRegistration = (businessId: string, regType: string, identifier: string) =>
+  postJson(`/api/businesses/${businessId}/registrations`, { regType, identifier });
+export const archiveClient = (id: string) => postJson(`/api/clients/${id}`, {}, 'DELETE');
+export const listStaff = async (s?: AbortSignal): Promise<StaffRow[]> => { const d = await getJson<StaffRow[]>('/api/staff', s); return Array.isArray(d) ? d : []; };
+export const grantClient = (clientId: string, userId: string, permission: string) =>
+  postJson(`/api/admin/clients/${clientId}/grants`, { userId, permission });
+export const revokeGrant = (clientId: string, userId: string) =>
+  postJson(`/api/admin/clients/${clientId}/grants/${userId}`, {}, 'DELETE');
