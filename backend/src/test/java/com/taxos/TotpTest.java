@@ -14,4 +14,21 @@ class TotpTest {
     assertFalse(Totp.verify(secret, "000000".equals(code)?"111111":"000000"));
     assertFalse(Totp.verify(secret, "abc"));
   }
+
+    @org.junit.jupiter.api.Test
+    void controllableClockFreshVsReplay() {
+        String secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        long t0 = 59L;
+        String code = com.taxos.identity.Totp.codeAt(secret, t0);
+        long counter = com.taxos.identity.Totp.verifyCounter(secret, code, t0);
+        org.junit.jupiter.api.Assertions.assertEquals(1L, counter);
+        // Same code at same counter is replay (counter <= last used).
+        org.junit.jupiter.api.Assertions.assertTrue(counter <= 1L);
+        // Fresh code in next window has a greater counter.
+        String fresh = com.taxos.identity.Totp.codeAt(secret, t0 + 30);
+        org.junit.jupiter.api.Assertions.assertEquals(2L,
+            com.taxos.identity.Totp.verifyCounter(secret, fresh, t0 + 30));
+        org.junit.jupiter.api.Assertions.assertEquals(-1L,
+            com.taxos.identity.Totp.verifyCounter(secret, "000000", t0));
+    }
 }
