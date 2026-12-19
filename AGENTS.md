@@ -35,3 +35,12 @@ These rules bind every human and AI contributor. If a task conflicts with them, 
 20. The advocate is the final professional authority. Staff cannot approve their own work. Standing authorizations are bounded and revocable, never unrestricted.
 21. Distinguish prepared / reviewed / approved / submitted / acknowledged / completed. Never mark work completed without evidence.
 22. No silent messages or calls. Communications require consent/eligibility, approved templates/scripts, quiet hours, attempt limits, opt-out, and human escalation. The calling agent must disclose it is automated and never impersonate the advocate or collect OTPs/passwords.
+
+## Permanent engineering rules (M2.5, 2026-12-19)
+- Green CI is not acceptance. Every feature needs frontend-backend contract verification,
+  real-browser verification and visual acceptance before completion is claimed.
+- Professional UI ships with the feature, never postponed to a final milestone.
+- Skill-based development: select relevant skills, verify availability, never claim
+  unread skills were used, never execute untrusted scripts.
+- Security regression tests and independent review precede owner merge approval.
+- Honest evidence: exact commit, commands, actual results, screenshots, limitations.

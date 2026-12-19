@@ -13,3 +13,5 @@
 | TD-09 | No Java/Maven/Docker in the initial development environment; M1 relies on CI + toolchain setup | Slower local iteration, unverified local builds | Set up JDK 25/Maven wrapper/Docker or rely on CI with honest reporting |
 | TD-10 | Hindi/English UI scope and staff training needs not yet assessed with office users | Adoption friction | Pilot feedback loop in M11; i18n-ready structure from M1 |
 | TD-11 | `.github/workflows/docs-ci.yml` cannot be created by the current GitHub integration (403, workflows permission); exact YAML provided for manual addition | CI not yet running; no CI success may be claimed | Owner adds workflow file manually (or grants workflows permission), then verify an actual passing GitHub Actions run |
+
+- **PRE-PRODUCTION GATE (mandatory):** registration identifiers are currently stored as plain SHA-256 hash + last4. Before any real client data: keyed hashing (HMAC with managed secret) for lookup plus encrypted storage for authorized recovery in tax workflows. Hashing alone cannot recover identifiers. (2026-12-19)

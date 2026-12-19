@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import OfficeWorkspace from './OfficeWorkspace';
 import { confirmMfa, enrollMfa, login, logout, me, verifyMfa, type Me } from './api';
 
 // Secrets (password, TOTP secret, recovery codes) live only in component state
@@ -12,7 +13,6 @@ export default function App() {
   const [otpauthUri, setOtpauthUri] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState('');
-
   useEffect(() => { void me().then(setUser); }, []);
 
   async function run(fn: () => Promise<void>) {
@@ -46,9 +46,19 @@ export default function App() {
   if (user?.state === 'ACTIVE') {
     return (
       <main>
-        <h1>TaxOS</h1>
-        <p>Signed in as {user.username} ({user.role}).</p>
-        <p>Milestone 1 secure foundation. Synthetic data only — no client records yet.</p>
+        <header className="app-header">
+          <div><h1>TaxOS</h1><p>Legal &amp; taxation practice management</p></div>
+          <div>
+            <p>Signed in as {user.username} ({user.role}). Synthetic data only.</p>
+            <button onClick={() => document.documentElement.classList.toggle('dark')}>
+              Toggle theme</button>
+          </div>
+        </header>
+        <nav aria-label="Primary" className="app-nav">
+          <span>Dashboard</span><span>Clients</span><span>Tasks</span>
+          {user.role === 'ADMIN' && <span>Staff &amp; access</span>}
+        </nav>
+        <OfficeWorkspace key={user.username} role={user.role} />
         <button onClick={() => void run(async () => { await logout(); setUser(null); })}>
           Log out
         </button>
