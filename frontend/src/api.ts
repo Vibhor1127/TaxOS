@@ -40,13 +40,13 @@ export async function me(): Promise<Me | null> {
 }
 
 export interface ClientRow { id: string; displayName: string; clientType: string; status: string; synthetic: boolean }
-export interface TaskRow { id: string; title: string; status: string; priority: string }
+export interface TaskRow { id: string; title: string; status: string; priority: string; assigneeId?: string; dueDate?: string; clientId?: string }
 export async function listClients(): Promise<ClientRow[]> {
   const res = await apiFetch('/api/clients'); if (!res.ok) throw new Error('clients_failed');
   const d=await res.json(); return Array.isArray(d)?d:[];
 }
-export const createClient = (displayName: string, confirmDuplicate = false, idempotencyKey?: string) =>
-  postJson<{ id: string }>('/api/clients', { displayName, clientType: 'INDIVIDUAL', confirmDuplicate },
+export const createClient = (displayName: string, confirmDuplicate = false, idempotencyKey?: string, clientType = 'INDIVIDUAL') =>
+  postJson<{ id: string }>('/api/clients', { displayName, clientType, confirmDuplicate },
     'POST', idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined);
 export const createTask = (title: string) => postJson<{ id: string }>('/api/tasks', { title });
 export const completeTask = (id: string) => postJson<{ status: string }>(`/api/tasks/${id}/complete`, {});
@@ -56,14 +56,14 @@ export async function listTasks(): Promise<TaskRow[]> {
 }
 
 export interface Dashboard { role: string; clients: number; openTasks: number; doneTasks: number }
-export interface StaffRow { id: string; username: string; role: string }
+export interface StaffRow { id: string; username: string; role: string; enabled?: boolean }
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await apiFetch(path, { signal }); if (!res.ok) throw new Error(`request_failed_${res.status}`);
   return res.json() as Promise<T>;
 }
 export const getDashboard = (s?: AbortSignal) => getJson<Dashboard>('/api/dashboard', s);
-export const searchClients = async (q: string, s?: AbortSignal): Promise<ClientRow[]> => {
-  const d = await getJson<ClientRow[]>(`/api/clients?q=${encodeURIComponent(q)}`, s);
+export const searchClients = async (q: string, s?: AbortSignal, page = 0): Promise<ClientRow[]> => {
+  const d = await getJson<ClientRow[]>(`/api/clients?q=${encodeURIComponent(q)}&page=${page}&size=20`, s);
   return Array.isArray(d) ? d : [];
 };
 export const getClient = (id: string, s?: AbortSignal) =>
