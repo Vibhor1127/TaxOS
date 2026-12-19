@@ -19,9 +19,24 @@ public class SessionAuthFilter extends OncePerRequestFilter {
   @Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
       throws ServletException,IOException {
     String cid=req.getHeader("X-Correlation-Id");
-    MDC.put("correlationId", cid!=null&&!cid.isBlank()?cid:UUID.randomUUID().toString());
+    if(cid==null||!cid.matches("[A-Za-z0-9._-]{1,64}")) cid=UUID.randomUUID().toString();
+    MDC.put("correlationId", cid);
     res.setHeader("X-Correlation-Id",MDC.get("correlationId"));
     try{
+      // Cross-origin rejection: Origin, when present, must match Host (same-origin topology).
+      String origin=req.getHeader("Origin");
+      if(origin!=null){
+        try{
+          String originHost=java.net.URI.create(origin).getHost();
+          if(originHost==null||!originHost.equalsIgnoreCase(req.getServerName())){
+            res.setStatus(403);res.setContentType("application/json");
+            res.getWriter().write("{\"error\":\"cross_origin_denied\"}");return;
+          }
+        }catch(Exception e){
+          res.setStatus(403);res.setContentType("application/json");
+          res.getWriter().write("{\"error\":\"cross_origin_denied\"}");return;
+        }
+      }
       String token=cookie(req,SESSION_COOKIE);
       if(token!=null){
         Optional<UserSession> found=sessions.findByTokenHash(SecretCrypto.hashToken(token))
@@ -40,8 +55,13 @@ public class SessionAuthFilter extends OncePerRequestFilter {
                 res.getWriter().write("{\"error\":\"csrf_validation_failed\"}");return;
               }
             }
-            // MFA-pending / enrollment-required sessions may only reach auth endpoints.
-            if(!"ACTIVE".equals(s.state)&&!req.getRequestURI().startsWith("/api/auth/")){
+            // Explicit state machine: pending sessions reach ONLY allowlisted endpoints.
+            java.util.Set<String> allowed = switch(s.state){
+              case "MFA_PENDING" -> java.util.Set.of("/api/auth/me","/api/auth/mfa/verify","/api/auth/logout");
+              case "MFA_ENROLLMENT_REQUIRED" -> java.util.Set.of("/api/auth/me","/api/auth/mfa/enroll","/api/auth/mfa/enroll/confirm","/api/auth/logout");
+              default -> null;
+            };
+            if(allowed!=null&&!allowed.contains(req.getRequestURI())){
               res.setStatus(403);res.setContentType("application/json");
               res.getWriter().write("{\"error\":\"mfa_required\",\"state\":\""+s.state+"\"}");return;
             }
