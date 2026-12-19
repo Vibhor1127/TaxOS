@@ -45,8 +45,10 @@ export async function listClients(): Promise<ClientRow[]> {
   const res = await apiFetch('/api/clients'); if (!res.ok) throw new Error('clients_failed');
   const d=await res.json(); return Array.isArray(d)?d:[];
 }
-export const createClient = (displayName: string) =>
-  postJson<{ id: string }>('/api/clients', { displayName, clientType: 'INDIVIDUAL' });
+export const createClient = (displayName: string, confirmDuplicate = false) =>
+  postJson<{ id: string }>('/api/clients', { displayName, clientType: 'INDIVIDUAL', confirmDuplicate });
+export const createTask = (title: string) => postJson<{ id: string }>('/api/tasks', { title });
+export const completeTask = (id: string) => postJson<{ status: string }>(`/api/tasks/${id}/complete`, {});
 export async function listTasks(): Promise<TaskRow[]> {
   const res = await apiFetch('/api/tasks'); if (!res.ok) throw new Error('tasks_failed');
   const d=await res.json(); return Array.isArray(d)?d:[];
