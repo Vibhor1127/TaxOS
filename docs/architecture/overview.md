@@ -7,7 +7,8 @@ TaxOS starts as **one deployable Spring Boot application** organized by business
 Rationale: 300–500 clients and 1–3 staff do not need distributed-system complexity; a solo developer needs one transactional authority, one deployment, and testable boundaries. Modules are designed for later extraction only where justified.
 
 ```text
-React SPA ──HTTPS (session cookie + CSRF)──▶ Spring Boot modular monolith
+Browser ──HTTPS same-origin──▶ Reverse proxy ──▶ SPA static assets
+                                              └─/api/**─▶ Spring Boot modular monolith
                                               ├─ identity/access      ├─ compliance/deadlines
                                               ├─ clients/businesses   ├─ documents
                                               ├─ staff/tasks/workflow ├─ reviews/approvals
@@ -67,3 +68,7 @@ Boundary rules (enforced by ArchUnit once code lands): modules communicate throu
 - *Python/FastAPI as primary backend (like BlackCoat)* — rejected for TaxOS core: directive assigns Java/Spring for secure transactional operations; Python remains the processing layer. Shared conventions (PostgreSQL, sessions, Guardian-style gating, outbox) keep the systems compatible without forcing one stack.
 - *JWT in browser storage* — rejected: revocation and XSS exposure; server-managed sessions fit a first-party office application.
 - *Redis/broker for jobs* — deferred: PostgreSQL queue + outbox is sufficient and transactional at this scale.
+
+## Production topology and database roles (review-confirmed)
+
+Same-origin production routing through a reverse proxy (SPA + `/api/**` on one origin) is the intended topology; cookie, session, CSRF, and CORS rules are specified in `../security/security-and-privacy.md`. PostgreSQL uses separate migration, runtime, and restricted maintenance roles; the runtime role does not own the schema and cannot modify/delete audit records. Guardian execution uses atomic claims with leases/fencing, execution-time re-authorization, idempotency keys, and `OUTCOME_UNKNOWN` reconciliation for ambiguous provider results; already-transmitted external actions cannot be reliably recalled.
