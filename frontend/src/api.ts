@@ -38,3 +38,16 @@ export async function me(): Promise<Me | null> {
   if (!res.ok) return null;
   return res.json() as Promise<Me>;
 }
+
+export interface ClientRow { id: string; displayName: string; clientType: string; status: string; synthetic: boolean }
+export interface TaskRow { id: string; title: string; status: string; priority: string }
+export async function listClients(): Promise<ClientRow[]> {
+  const res = await apiFetch('/api/clients'); if (!res.ok) throw new Error('clients_failed');
+  const d=await res.json(); return Array.isArray(d)?d:[];
+}
+export const createClient = (displayName: string) =>
+  postJson<{ id: string }>('/api/clients', { displayName, clientType: 'INDIVIDUAL' });
+export async function listTasks(): Promise<TaskRow[]> {
+  const res = await apiFetch('/api/tasks'); if (!res.ok) throw new Error('tasks_failed');
+  const d=await res.json(); return Array.isArray(d)?d:[];
+}
