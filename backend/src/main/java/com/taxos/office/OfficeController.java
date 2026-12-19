@@ -57,13 +57,26 @@ public class OfficeController {
       return ResponseEntity.badRequest().body(Map.of("error","displayName_invalid"));
     if(req.clientType()!=null&&!Set.of("INDIVIDUAL","BUSINESS","TRUST","OTHER").contains(req.clientType()))
       return ResponseEntity.badRequest().body(Map.of("error","clientType_invalid"));
+    String reqHash=SecretCrypto.hashToken(normalize(req.displayName())+"|"+req.clientType());
+    // Existing idempotency key first (read-only): replay/conflict before duplicate detection.
+    if(idemKey!=null&&!idemKey.isBlank()){
+      if(idemKey.length()>128) return ResponseEntity.badRequest().body(Map.of("error","idempotency_key_invalid"));
+      var priorRows=jdbc.queryForList("SELECT request_hash,response_ref FROM idempotency_key WHERE actor_id=? AND idem_key=?",p.userId(),idemKey);
+      if(!priorRows.isEmpty()){
+        var prior=priorRows.get(0);
+        if(!reqHash.equals(prior.get("request_hash")))
+          return ResponseEntity.status(409).body(Map.of("error","idempotency_conflict"));
+        UUID priorId=(UUID)prior.get("response_ref");
+        if(clients.findById(priorId).isEmpty()||!canRead(p,priorId)) return forbidden();
+        return ResponseEntity.ok(Map.of("id",priorId,"idempotentReplay",true));
+      }
+    }
     String norm=normalize(req.displayName());
     var dupes=clients.findByNormalizedName(norm).stream().filter(c->canRead(p,c.id)).toList();
     if(!dupes.isEmpty()&&!Boolean.TRUE.equals(req.confirmDuplicate())){
       return ResponseEntity.status(409).body(Map.of("error","duplicate_candidate",
         "candidates",dupes.stream().map(c->Map.of("id",c.id,"displayName",c.displayName)).toList()));
     }
-    String reqHash=SecretCrypto.hashToken(normalize(req.displayName())+"|"+req.clientType());
     UUID claimedClientId=UUID.randomUUID();
     if(idemKey!=null&&!idemKey.isBlank()){
       if(idemKey.length()>128) return ResponseEntity.badRequest().body(Map.of("error","idempotency_key_invalid"));
