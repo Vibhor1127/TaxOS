@@ -1,7 +1,7 @@
 # Local development only. Synthetic data only. Passwords come from .env (never commit real values).
 services:
   db:
-    image: postgres:18
+    image: postgres:18.4
     environment:
       POSTGRES_DB: taxos
       POSTGRES_USER: postgres
@@ -10,7 +10,7 @@ services:
       TAXOS_RUNTIME_PASSWORD: ${TAXOS_DB_RUNTIME_PASSWORD:-synthetic-dev-only}
       TAXOS_MAINTENANCE_PASSWORD: ${TAXOS_DB_MAINTENANCE_PASSWORD:-synthetic-dev-only}
     volumes:
-      - taxos-db:/var/lib/postgresql/data
+      - taxos-db:/var/lib/postgresql
       - ./deploy/db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d taxos"]
@@ -24,17 +24,25 @@ services:
       TAXOS_DB_URL: jdbc:postgresql://db:5432/taxos
       TAXOS_DB_RUNTIME_USER: taxos_runtime
       TAXOS_DB_RUNTIME_PASSWORD: ${TAXOS_DB_RUNTIME_PASSWORD:-synthetic-dev-only}
-      TAXOS_DB_MIGRATION_USER: taxos_migration
-      TAXOS_DB_MIGRATION_PASSWORD: ${TAXOS_DB_MIGRATION_PASSWORD:-synthetic-dev-only}
+      TAXOS_FLYWAY_ENABLED: "false"
       TAXOS_COOKIE_SECURE: "false"
       TAXOS_SEED_SYNTHETIC: "true"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  migrate:
+    # One-shot migration job; migration-owner credentials live only here, not in backend.
+    image: flyway/flyway:11.20.3
+    command: -url=jdbc:postgresql://db:5432/taxos -user=taxos_migration -password=${TAXOS_DB_MIGRATION_PASSWORD:-synthetic-dev-only} -locations=filesystem:/flyway/sql migrate
+    volumes:
+      - ./backend/src/main/resources/db/migration:/flyway/sql:ro
     depends_on:
       db:
         condition: service_healthy
   frontend:
     build: ./frontend
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       - backend
 volumes:
