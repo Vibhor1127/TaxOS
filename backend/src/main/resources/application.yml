@@ -1,0 +1,45 @@
+spring:
+  application:
+    name: taxos
+  datasource:
+    url: ${TAXOS_DB_URL:jdbc:postgresql://localhost:5432/taxos}
+    username: ${TAXOS_DB_RUNTIME_USER:taxos_runtime}
+    password: ${TAXOS_DB_RUNTIME_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    user: ${TAXOS_DB_MIGRATION_USER:taxos_migration}
+    password: ${TAXOS_DB_MIGRATION_PASSWORD:}
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+springdoc:
+  api-docs:
+    path: /api/openapi
+  swagger-ui:
+    path: /api/docs
+taxos:
+  session:
+    cookie-secure: ${TAXOS_COOKIE_SECURE:true}
+    ttl-hours: 12
+  mfa:
+    encryption-key: ${TAXOS_MFA_ENCRYPTION_KEY:}
+    dev-bypass-enabled: ${TAXOS_MFA_DEV_BYPASS:false}
+  seed:
+    synthetic-enabled: ${TAXOS_SEED_SYNTHETIC:false}
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{correlationId:-}] %logger{36} - %msg%n"
