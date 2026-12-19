@@ -30,3 +30,12 @@ li button:hover{background:#e2ebf4} li button:disabled{color:#8a99ab}
 code{background:#eef3f8;padding:2px 6px;border-radius:6px}
 @media (max-width:768px){main{padding:16px 12px 32px}h1{font-size:26px}button{width:auto}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.app-header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;
+  background:var(--navy);color:#fff;border-radius:var(--radius);padding:20px 24px;margin-bottom:12px}
+.app-header h1{color:#fff;margin:0}.app-header p{color:#c9d6e6;margin:4px 0}
+.app-nav{display:flex;gap:18px;background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:12px 20px;font-weight:600;color:var(--navy)}
+html.dark{--bg:#0d1622;--surface:#16233a;--border:#2a3d5c;--text:#e6edf6;--muted:#9db2c9}
+html.dark input,html.dark select{background:#0d1622;color:var(--text)}
+html.dark li{background:#1b2c47}
