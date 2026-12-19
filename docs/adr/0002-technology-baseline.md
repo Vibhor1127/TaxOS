@@ -27,3 +27,7 @@
 - Package versions were also checked against the npm registry (`npm view`) on 19 Dec 2026.
 
 During M1, before locking exact versions, verify compatibility as a matrix — Spring Boot ↔ Java 25, Boot-managed Flyway + `flyway-database-postgresql` ↔ PostgreSQL 18, springdoc-openapi 3.x ↔ Boot 4.2.x, React ↔ TypeScript ↔ Vite/plugin-react ↔ Node 24 — by building and running the scaffold and its tests. Record the locked matrix and any incompatibility in this ADR/project progress; do not silently downgrade security-relevant components to force compatibility.
+
+## M1 locked versions (verified 19 Dec 2026)
+
+Java 25.0.5.1 (Temurin LTS), Spring Boot 4.2.1, Maven 3.9.16 (wrapper), springdoc-openapi 3.3.0, Flyway (Boot-managed) + `flyway-database-postgresql`, PostgreSQL 18, React 19.3.1, Vite 8.4.4, @vitejs/plugin-react 6.3.1, Node 24, Vitest 5.1.2, ESLint 10.17.0. **Compatibility finding:** TypeScript 7.1.2 conflicts with typescript-eslint 8.76.0 peer range (`>=4.8.4 <6.1.0`), so TypeScript is pinned to **6.0.3** until typescript-eslint supports 7.x; recorded rather than forced with legacy-peer-deps.
