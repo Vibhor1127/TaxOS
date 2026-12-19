@@ -72,7 +72,7 @@ public class AuthController {
   @PostMapping("/logout") @Transactional
   public ResponseEntity<?> logout(Authentication auth,HttpServletResponse res){
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
-    sessions.findById(p.sessionId()).ifPresent(s->{s.revokedAt=Instant.now();sessions.save(s);});
+    sessions.revokeOne(p.sessionId()); // atomic conditional update
     audit.record(p.userId(),"LOGOUT","SUCCESS","Session revoked");
     res.addHeader(HttpHeaders.SET_COOKIE,SessionAuthFilter.SESSION_COOKIE+"=; Path=/; Max-Age=0; SameSite=Lax"+(cookieSecure?"; Secure":"")+"; HttpOnly");
     return ResponseEntity.ok(Map.of("status","logged_out"));
@@ -82,10 +82,14 @@ public class AuthController {
   @PostMapping("/mfa/enroll") @Transactional
   public ResponseEntity<?> enroll(Authentication auth,@Valid @RequestBody EnrollRequest req){
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
-    AppUser u=users.findById(p.userId()).orElseThrow();
+    // Lock user row first (consistent lock order) so concurrent enrollment/
+    // replacement for the same account serialize, including first-time
+    // enrollment where no credential row exists yet to lock.
+    AppUser u=users.findByUsernameForUpdate(
+        users.findById(p.userId()).orElseThrow().username).orElseThrow();
     if(!encoder.matches(req.password(),u.passwordHash)){
       audit.record(u.id,"MFA_ENROLL","DENIED","Re-authentication failed"); return unauthorized("invalid_credentials"); }
-    Optional<MfaCredential> existing=mfa.findById(u.id).filter(c->c.enabled);
+    Optional<MfaCredential> existing=mfa.findByIdForUpdate(u.id).filter(c->c.enabled);
     if(existing.isPresent()){
       // Replacing an enrolled factor: require existing-factor verification + ACTIVE session.
       if(!p.fullyAuthenticated()){ audit.record(u.id,"MFA_REPLACE","DENIED","Replacement requires fully authenticated session");
@@ -99,7 +103,7 @@ public class AuthController {
       if(counter>cred0.lastUsedCounter) cred0.lastUsedCounter=counter;
     }
     String secret=Totp.newSecret();
-    MfaCredential cred=mfa.findById(u.id).orElseGet(()->new MfaCredential(u.id,crypto.encrypt(secret)));
+    MfaCredential cred=mfa.findByIdForUpdate(u.id).orElseGet(()->new MfaCredential(u.id,crypto.encrypt(secret)));
     cred.pendingSecretEncrypted=crypto.encrypt(secret);
     cred.pendingSessionId=p.sessionId();
     cred.pendingExpiresAt=Instant.now().plus(Duration.ofMinutes(10));
@@ -175,7 +179,6 @@ public class AuthController {
     return ResponseEntity.ok(Map.of("revoked",n));
   }
   private int revokeAllSessions(UUID userId){
-    var list=sessions.findByUserIdAndRevokedAtIsNull(userId);
-    list.forEach(s->s.revokedAt=Instant.now()); sessions.saveAll(list); return list.size();
+    return sessions.revokeAllActive(userId); // atomic conditional update
   }
 }
