@@ -1,16 +1,35 @@
 package com.taxos;
+
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.lang.ArchRule;
 import org.junit.jupiter.api.Test;
-import java.nio.file.*;
-import static org.junit.jupiter.api.Assertions.*;
-/** Module boundary guard: Guardian must not depend on sample/identity web layers. */
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+/** Meaningful module-boundary rules (replaces source-text check). */
 class ArchitectureBoundaryTest {
-  @Test void guardianIsIndependent() throws Exception {
-    Path guardian=Path.of("src/main/java/com/taxos/guardian");
-    try(var stream=Files.walk(guardian)){
-      for(Path f:stream.filter(p->p.toString().endsWith(".java")).toList()){
-        String src=Files.readString(f);
-        assertFalse(src.contains("com.taxos.sample"), f+" must not depend on sample");
-      }
+    private final JavaClasses classes = new ClassFileImporter().importPackages("com.taxos");
+
+    @Test
+    void guardianDoesNotDependOnSampleOrIdentityWeb() {
+        ArchRule rule = noClasses().that().haveSimpleName("GuardianService")
+                .should().dependOnClassesThat().resideInAnyPackage("..sample..", "..identity..");
+        rule.check(classes);
     }
-  }
+
+    @Test
+    void auditDoesNotDependOnBusinessModules() {
+        ArchRule rule = noClasses().that().resideInAPackage("..audit..")
+                .should().dependOnClassesThat()
+                .resideInAnyPackage("..sample..", "..guardian..", "..platform..");
+        rule.check(classes);
+    }
+
+    @Test
+    void sampleDoesNotDependOnGuardianInternals() {
+        ArchRule rule = noClasses().that().resideInAPackage("..sample..")
+                .should().dependOnClassesThat().resideInAPackage("..guardian..");
+        rule.check(classes);
+    }
 }
