@@ -15,7 +15,7 @@ Last updated: 19 December 2026. This file records verified reality only.
 - [x] M0 CI workflow added and actual GitHub Actions run passing
 - [x] M0 owner final approval / PR merge
 - [x] M1 secure application foundation (merged)
-- [ ] M2 client & office core (in progress on `feat/m2-client-office-core`: clients/businesses/contacts/registrations/tasks/dashboards, grant isolation, duplicate-candidate flow, idempotency keys, transactional outbox; Redis deferred until a justified caching/queue need — PostgreSQL outbox first)
+- [ ] M2 client & office core (submitted for final review on `feat/m2-client-office-core` (PR #3): clients/businesses/contacts/registrations/tasks/dashboards, grant isolation, duplicate-candidate flow, idempotency keys, transactional outbox; Redis deferred until a justified caching/queue need — PostgreSQL outbox first)
 - [ ] M2 client & office core
 - [ ] M3 workflows & professional review
 - [ ] M4 document administration
