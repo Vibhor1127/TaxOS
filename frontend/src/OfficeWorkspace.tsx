@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  addBusiness, addContact, addRegistration, archiveClient, completeTask, createClient,
-  createTask, getClient, getDashboard, grantClient, listStaff, listTasks, revokeGrant,
-  searchClients, type ClientRow, type Dashboard, type StaffRow, type TaskRow,
+  addBusiness, addContact, addRegistration, archiveBusiness, archiveClient, archiveContact,
+  completeTask, createClient, createLinkedTask, createStaff, disableStaff, getClient,
+  getDashboard, grantClient, listGrants, listRegistrations, listStaff, listTasks,
+  revokeGrant, searchClients, updateClient,
+  type ClientRow, type Dashboard, type GrantRow, type RegistrationRow, type StaffRow, type TaskRow,
 } from './api';
 
 export default function OfficeWorkspace({ role }: { role: string }) {
@@ -18,6 +20,17 @@ export default function OfficeWorkspace({ role }: { role: string }) {
   const [bizName, setBizName] = useState('');
   const [contactName, setContactName] = useState('');
   const [regId, setRegId] = useState('');
+  const [bizId, setBizId] = useState('');
+  const [regs, setRegs] = useState<RegistrationRow[]>([]);
+  const [grants, setGrants] = useState<GrantRow[]>([]);
+  const [editName, setEditName] = useState('');
+  const [taskClient, setTaskClient] = useState('');
+  const [taskAssignee, setTaskAssignee] = useState('');
+  const [taskPriority, setTaskPriority] = useState('NORMAL');
+  const [taskDue, setTaskDue] = useState('');
+  const [staffUser, setStaffUser] = useState('');
+  const [staffPass, setStaffPass] = useState('');
+  const detailSeq = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const idemKey = useRef<string>('');
@@ -56,7 +69,14 @@ export default function OfficeWorkspace({ role }: { role: string }) {
       {clients.length === 0 ? <p>No clients found.</p> : (
         <ul>{clients.map((c) => (
           <li key={c.id}>
-            <button onClick={() => void run(async () => { setSelected(c.id); setDetail(await getClient(c.id)); })}>
+            <button onClick={() => void run(async () => {
+              const seq = ++detailSeq.current;
+              setSelected(c.id); setBizName(''); setContactName(''); setRegId(''); setBizId('');
+              const d = await getClient(c.id);
+              if (detailSeq.current !== seq) return;
+              setDetail(d); setEditName(d.displayName);
+              if (role === 'ADMIN') setGrants(await listGrants(c.id));
+            })}>
               {c.displayName}</button> ({c.status})
             <button onClick={() => void run(async () => { await archiveClient(c.id); await refresh(); })}>Archive</button>
           </li>))}</ul>)}
@@ -78,29 +98,51 @@ export default function OfficeWorkspace({ role }: { role: string }) {
       {detail && (
         <div>
           <h3>{detail.displayName}</h3>
+          <p>Your access: {detail.access === 'WRITE' ? 'WRITE (can edit)' : 'READ-only'}</p>
+          <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
+            await updateClient(detail.id, editName); await refresh(); }); }}>
+            <label>Edit client name <input value={editName} onChange={(e) => setEditName(e.target.value)} required /></label>
+            <button type="submit">Save client</button>
+          </form>
           <h4>Businesses</h4>
-          <ul>{detail.businesses.map((b) => <li key={b.id}>{b.legalName}</li>)}</ul>
+          <ul>{detail.businesses.map((b) => (
+            <li key={b.id}>{b.legalName}
+              <button onClick={() => void run(async () => { setBizId(b.id); setRegs(await listRegistrations(b.id)); })}>
+                Select business</button>
+              <button onClick={() => void run(async () => { await archiveBusiness(b.id); await refresh(); })}>
+                Archive business</button>
+            </li>))}</ul>
+          {bizId && <div><h4>Registrations (masked)</h4>
+            {regs.length === 0 ? <p>No registrations.</p> :
+              <ul>{regs.map((r) => <li key={r.id}>{r.regType} ••••{r.identifierLast4} ({r.status})</li>)}</ul>}
+          </div>}
           <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
             await addBusiness(detail.id, bizName); setBizName(''); await refresh(); }); }}>
             <label>Business legal name <input value={bizName} onChange={(e) => setBizName(e.target.value)} required /></label>
             <button type="submit">Add business</button>
           </form>
           <h4>Contacts</h4>
-          <ul>{detail.contacts.map((c) => <li key={c.id}>{c.name}</li>)}</ul>
+          <ul>{detail.contacts.map((c) => (
+            <li key={c.id}>{c.name}
+              <button onClick={() => void run(async () => { await archiveContact(c.id); await refresh(); })}>
+                Archive contact</button>
+            </li>))}</ul>
           <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
             await addContact(detail.id, contactName); setContactName(''); await refresh(); }); }}>
             <label>Contact name <input value={contactName} onChange={(e) => setContactName(e.target.value)} required /></label>
             <button type="submit">Add contact</button>
           </form>
-          {detail.businesses[0] && (
+          {bizId && (
             <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
-              await addRegistration(detail.businesses[0].id, 'GSTIN', regId); setRegId(''); await refresh(); }); }}>
+              await addRegistration(bizId, 'GSTIN', regId); setRegId(''); setRegs(await listRegistrations(bizId)); await refresh(); }); }}>
               <label>Registration identifier <input value={regId} onChange={(e) => setRegId(e.target.value)} required /></label>
               <button type="submit">Add registration</button>
             </form>)}
           {role === 'ADMIN' && staff.length > 0 && (
             <div>
               <h4>Client access grants</h4>
+              {grants.length === 0 ? <p>No grants yet.</p> :
+                <ul>{grants.map((g, i) => <li key={i}>{g.userId}: {g.permission}</li>)}</ul>}
               <ul>{staff.map((s) => (
                 <li key={s.id}>{s.username} ({s.role})
                   <button onClick={() => void run(async () => { await grantClient(detail.id, s.id, 'READ'); })}>Grant READ</button>
@@ -118,13 +160,41 @@ export default function OfficeWorkspace({ role }: { role: string }) {
                 Complete</button>)}
           </li>))}</ul>)}
       <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
-        await createTask(newTask); setNewTask(''); await refresh(); }); }}>
+        await createLinkedTask(newTask, taskClient, taskAssignee, taskPriority, taskDue);
+        setNewTask(''); await refresh(); }); }}>
         <label>New task <input value={newTask} onChange={(e) => setNewTask(e.target.value)} required /></label>
+        <label>Client <select value={taskClient} onChange={(e) => setTaskClient(e.target.value)}>
+          <option value="">No client</option>
+          {clients.map((c) => <option key={c.id} value={c.id}>{c.displayName}</option>)}
+        </select></label>
+        <label>Assignee <select value={taskAssignee} onChange={(e) => setTaskAssignee(e.target.value)}>
+          <option value="">Myself</option>
+          {staff.map((s) => <option key={s.id} value={s.id}>{s.username}</option>)}
+        </select></label>
+        <label>Priority <select value={taskPriority} onChange={(e) => setTaskPriority(e.target.value)}>
+          <option>LOW</option><option>NORMAL</option><option>HIGH</option><option>URGENT</option>
+        </select></label>
+        <label>Due date <input type="date" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} /></label>
         <button type="submit">Add task</button>
       </form>
       {role === 'ADMIN' && (
         <div><h2>Staff</h2>
-          <ul>{staff.map((s) => <li key={s.id}>{s.username} — {s.role}</li>)}</ul></div>)}
+          <ul>{staff.map((s) => (
+            <li key={s.id}>{s.username} — {s.role}
+              <button onClick={() => void run(async () => {
+                if (window.confirm(`Disable ${s.username}? Their sessions will be revoked.`)) {
+                  await disableStaff(s.id); setStaff(await listStaff());
+                } })}>Disable</button>
+            </li>))}</ul>
+          <form onSubmit={(e) => { e.preventDefault(); void run(async () => {
+            await createStaff(staffUser, staffPass, 'STAFF');
+            setStaffUser(''); setStaffPass(''); setStaff(await listStaff()); }); }}>
+            <label>Staff username <input value={staffUser} onChange={(e) => setStaffUser(e.target.value)} required /></label>
+            <label>Initial password <input type="password" value={staffPass}
+              onChange={(e) => setStaffPass(e.target.value)} required /></label>
+            <button type="submit">Create staff</button>
+          </form>
+        </div>)}
     </section>
   );
 }
