@@ -58,9 +58,29 @@ jobs:
             backend/target/surefire-reports/
             backend/target/failsafe-reports/
           if-no-files-found: error
+      - name: Cache OWASP vulnerability database
+        uses: actions/cache@v5
+        with:
+          path: backend/target/dependency-check-data
+          key: owasp-nvd-${{ runner.os }}-${{ hashFiles('backend/pom.xml') }}
+          restore-keys: owasp-nvd-${{ runner.os }}-
       - name: Dependency vulnerability scan (pinned OWASP plugin)
         working-directory: backend
-        run: ./mvnw -B org.owasp:dependency-check-maven:13.1.0:check -DfailBuildOnCVSS=7
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if [ -z "$NVD_API_KEY" ]; then
+            echo "::error::NVD_API_KEY Actions secret is not configured; failing securely."
+            exit 1
+          fi
+          ./mvnw -B org.owasp:dependency-check-maven:13.1.0:check -DfailBuildOnCVSS=7
+      - name: Publish OWASP dependency-check report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dependency-check-report
+          path: backend/target/dependency-check-report.*
+          if-no-files-found: ignore
 
   frontend:
     runs-on: ubuntu-latest
