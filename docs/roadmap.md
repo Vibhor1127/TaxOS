@@ -22,12 +22,16 @@ Incremental, dependency-aware. Each milestone: feature branch + PR (after initia
 
 1. Backend builds and tests pass in CI on Java 25 / Spring Boot 4.2.x with Maven wrapper; frontend type-checks, lints, tests, and builds on Node 24 LTS.
 2. PostgreSQL 18 via Docker Compose for local dev; Flyway migrations apply cleanly from empty DB; Testcontainers integration test proves migration + JPA round-trip (no H2-only confidence).
-3. Authentication: login/logout, session cookie flags (HttpOnly/Secure/SameSite), CSRF enforced on mutations, login throttling, session revocation, password hashing verified; Admin MFA enrolment path present (enforcement before production).
+3. Authentication: login/logout, session cookie flags (HttpOnly/Secure/SameSite), CSRF enforced on mutations, login throttling, session revocation, password hashing verified; Admin MFA **implemented and enforced** (not merely enrolment-ready): secure TOTP enrolment with re-authentication, enforced challenge for ADMIN accounts, single-use recovery codes stored hashed, audited recovery/reset flow, and session revocation on password/MFA change, recovery use, and admin action. Any development-only MFA bypass must be profile-isolated (`dev` only), synthetic-data only, fail startup in production profile, and be covered by a test proving production cannot enable it.
 4. Authorization: ADMIN/STAFF role checks **and** a resource-grant check demonstrated on a protected endpoint, with negative tests (staff denied admin action; ungranted resource denied; unauthenticated denied).
 5. Audit: login, denied access, and a sample state change produce append-only audit rows with correlation IDs; application role cannot update/delete audit rows (tested).
 6. Guardian skeleton: deterministic policy evaluation API with deny-by-default, emergency pause flag, decision logging, and unit tests proving deny paths; no external provider wired yet.
 7. Health/readiness endpoints (Actuator, restricted exposure), structured logging without secrets, OpenAPI document generated.
-8. CI: backend tests, frontend checks, secret scan, dependency scan; failing security/test gates block merge. No test disabled to pass.
+8. CI: backend tests, frontend checks, repository-wide secret scanning (e.g. gitleaks over full history, not only Markdown regex), dependency scan; failing security/test gates block merge. No test disabled to pass. CI success is claimed only from an actual GitHub Actions run.
+11. Database roles: separate migration, runtime, and restricted maintenance roles (see security baseline); runtime role does not own the schema and cannot update/delete audit records — proven by integration tests attempting those operations.
+12. Early backup/restoration: automated encrypted backup of the M1 database and a **tested restore** into a clean environment with recorded result, before any confidential client data is processed. Security + recovery gates must pass before real data; synthetic data only until then.
+13. Version compatibility verified before locking exact versions across Spring Boot, Java, Flyway (incl. `flyway-database-postgresql`), PostgreSQL, springdoc-openapi, React, TypeScript, and Vite, against official sources recorded in ADR-0002; incompatibilities recorded as debt, not worked around silently.
+14. Same-origin production topology (reverse proxy) with cookie/session/CSRF/CORS behaviour tested, including cross-origin denial.
 9. Synthetic seed users/data only, clearly labelled; README run instructions verified from a clean checkout.
 10. Progress doc, ADRs, debt, and lessons updated; commit report delivered.
 
