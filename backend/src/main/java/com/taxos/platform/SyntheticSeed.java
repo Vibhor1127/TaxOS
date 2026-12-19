@@ -20,7 +20,7 @@ public class SyntheticSeed implements CommandLineRunner {
     this.enabled=enabled;this.env=env;this.jdbc=jdbc;this.encoder=encoder;}
   @Override public void run(String... args){
     if(!enabled) return;
-    if(Arrays.asList(env.getActiveProfiles()).contains("prod"))
+    if(Arrays.asList(env.getActiveProfiles()).contains("prod")) // prod anywhere wins, even mixed with dev/test
       throw new IllegalStateException("Synthetic seed is prohibited in production");
     seedUser("admin.synthetic","Synthetic-Admin-Only-1!","ADMIN");
     seedUser("staff.synthetic","Synthetic-Staff-Only-1!","STAFF");
