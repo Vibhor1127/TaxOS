@@ -475,4 +475,43 @@ class SecureFoundationIT {
         mvc.perform(get("/api/staff").cookie(ss)).andExpect(status().isForbidden());
         mvc.perform(get("/api/dashboard").cookie(ss)).andExpect(status().isOk());
     }
+
+    @Test
+    void m2IdempotencyAfterDuplicateRejectionAndReplayRevalidation() throws Exception {
+        MvcResult staff = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        Cookie ss = cookie(staff, "TAXOS_SESSION"); Cookie sc = cookie(staff, "TAXOS_CSRF");
+        String body = "{\"displayName\":\"Synthetic Dup Client\"}";
+        mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isCreated());
+        // Duplicate rejection with idempotency key must not persist a claim
+        mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .header("Idempotency-Key", "dup-key-1").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict());
+        Integer claims = jdbc.queryForObject(
+            "SELECT count(*) FROM idempotency_key WHERE idem_key='dup-key-1'", Integer.class);
+        assertEquals(0, claims);
+        // Confirm + same key now succeeds and creates a real client
+        MvcResult ok = mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .header("Idempotency-Key", "dup-key-1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"displayName\":\"Synthetic Dup Client\",\"confirmDuplicate\":true}"))
+            .andExpect(status().isCreated()).andReturn();
+        String cid = ok.getResponse().getContentAsString()
+            .replaceAll(".*\"id\":\"([0-9a-f-]{36})\".*", "$1");
+        // Replay after grant revocation is denied, never returns the reference
+        jdbc.update("DELETE FROM resource_grant WHERE user_id=? AND resource_type='CLIENT' AND resource_id=?",
+                staffId, UUID.fromString(cid));
+        mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .header("Idempotency-Key", "dup-key-1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"displayName\":\"Synthetic Dup Client\",\"confirmDuplicate\":true}"))
+            .andExpect(status().isForbidden());
+        // Rejected validation leaves audit/outbox unchanged
+        Integer auditBefore = jdbc.queryForObject("SELECT count(*) FROM audit_event", Integer.class);
+        Integer outboxBefore = jdbc.queryForObject("SELECT count(*) FROM outbox_event", Integer.class);
+        mvc.perform(patch("/api/clients/" + cid).cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"BOGUS\"}"))
+            .andExpect(status().isForbidden());
+        assertEquals(auditBefore, jdbc.queryForObject("SELECT count(*) FROM audit_event", Integer.class));
+        assertEquals(outboxBefore, jdbc.queryForObject("SELECT count(*) FROM outbox_event", Integer.class));
+    }
 }
