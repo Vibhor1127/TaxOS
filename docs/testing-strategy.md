@@ -18,3 +18,7 @@ JUnit + Mockito + Spring Security Test + Testcontainers + ArchUnit + JaCoCo (jus
 - Guardian changes require policy tests for each check, including recheck-at-execution and kill-switch behaviour.
 - Migration changes require empty-DB apply + upgrade-path test.
 - Every commit report states tests executed and **actual** results, including failures and lessons.
+
+## Review-mandated test additions
+
+Admin MFA enrolment/enforcement/recovery/session-revocation (including production-profile bypass impossibility) · Guardian revocation-race, concurrent-worker claim/fencing, idempotency, emergency-pause, ambiguous-outcome and cancellation-state tests · PostgreSQL role tests (runtime cannot own schema, run DDL, or update/delete audit) · backup restoration drill from M1 · same-origin cookie/CSRF/CORS-denial tests · repository-wide secret scanning in CI (full history) in addition to local Markdown regex checks.
