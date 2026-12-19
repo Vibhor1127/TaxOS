@@ -54,3 +54,10 @@ PostgreSQL is the transactional source of truth. This is the target shape for Mi
 ## Integrity rules to test at the database level
 
 Unique active GSTIN; approval references an existing submission whose hash matches the version; work-item state transitions validated in service layer **and** constrained by check constraints where feasible; audit table insert-only for application role; job idempotency keys unique; communication action cannot reach `SENT` without a Guardian `ALLOW` decision row; obligation statutory dates always carry rule version + source.
+
+## Database roles and grants (required from M1)
+
+- `taxos_migration`: schema owner, DDL, Flyway only at deploy/migration time.
+- `taxos_runtime`: application DML only; not schema owner; audit tables `INSERT`/`SELECT` only (no `UPDATE`/`DELETE`); no DDL/superuser.
+- `taxos_maintenance`: restricted, audited backup/restore/break-glass role; not used routinely.
+- `communication_action` additionally carries `claim_owner`, `claim_lease_expires_at`, `fencing_token`, `outcome_state` (`PENDING|CLAIMED|EXECUTING|SENT|OUTCOME_UNKNOWN|CANCEL_REQUESTED|CANCEL_CONFIRMED|FAILED`) to implement Guardian claim/idempotency semantics.
