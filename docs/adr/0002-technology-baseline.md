@@ -1,0 +1,16 @@
+# ADR-0002: Technology baseline and version policy
+
+**Status:** Accepted, Milestone 0 (19 Dec 2026). Exact patch pins are locked and re-verified against official documentation/registries at scaffold time (M1); this ADR records the verified baseline direction, not a promise that patches won't move.
+
+**Verified 19 Dec 2026:** Spring Boot 4.2.0 is the current stable line (Java 17 minimum, compatible to Java 27; Java 25 is the current LTS). npm registry: react/react-dom 19.3.1, vite 8.4.4, typescript 7.1.2, tailwindcss 4.3.5, @vitejs/plugin-react 6.3.1, vitest 5.1.2. PostgreSQL 19.0 released Nov 2026; 18.x is mature (18.7) and supported to Nov 2030; BlackCoat uses PostgreSQL 17.
+
+**Decision:**
+- **Java 25 LTS + Spring Boot 4.2.x + Maven** (wrapper). Maven over Gradle: declarative, predictable for a solo developer, first-class Spring support. Spring Security, Data JPA/Hibernate, Bean Validation, Flyway, springdoc OpenAPI, Actuator.
+- **React 19.3.x + TypeScript + Vite 8.4.x + Tailwind CSS 4.3.x**, Node 24 LTS, npm with lockfile. TanStack Query, React Hook Form, Zod; Radix/shadcn-style accessible primitives. Additional libraries (Zustand, Recharts, Tiptap, PDF.js, Motion) only when a milestone needs them. TypeScript exact version pinned at scaffold after checking Vite/plugin compatibility (registry latest may outpace template support).
+- **PostgreSQL 18** for TaxOS (mature patches, long support, close to BlackCoat's 17 for operational familiarity); evaluate 19 before production. Testcontainers with the same major version.
+- **Python 3.12+** later for bounded processing (FastAPI/Pydantic/Decimal where justified); outputs are proposals validated by Java.
+- **Docker + Docker Compose** for local PostgreSQL/services; GitHub Actions CI.
+
+**Consequences:** Current, supported stack with long runway; Spring Boot 4.x/Jackson 3/Jakarta EE 11 changes must be respected (no copying Boot 3 tutorials blindly); dependency upgrades are deliberate, tested changes.
+
+**Alternatives rejected:** Java 21 (shorter runway for greenfield), PostgreSQL 19.0 immediately (brand-new major for a confidentiality-critical system), Gradle (no advantage here), installing the full proposed frontend dependency list up front.
