@@ -10,17 +10,25 @@ class AuditEvent {
   @Column(name="actor_id") UUID actorId;
   @Column(name="event_type",nullable=false) String eventType;
   @Column(nullable=false) String outcome; @Column(nullable=false) String detail;
+  @Column(name="prev_hash") String prevHash; @Column(name="entry_hash") String entryHash;
   @Column(name="created_at",insertable=false,updatable=false) Instant createdAt;
   protected AuditEvent(){}
   AuditEvent(String c,UUID a,String t,String o,String d){id=UUID.randomUUID();correlationId=c;actorId=a;eventType=t;outcome=o;detail=d;}
 }
-interface AuditEventRepository extends JpaRepository<AuditEvent,UUID>{}
+interface AuditEventRepository extends JpaRepository<AuditEvent,UUID>{
+  java.util.Optional<AuditEvent> findTopByOrderByCreatedAtDescIdDesc();
+}
 @Service
 public class AuditService {
   private final AuditEventRepository repo;
   AuditService(AuditEventRepository r){repo=r;}
-  public void record(UUID actor,String type,String outcome,String detail){
+  /** Append-only + hash-chained (tamper-evident). External anchoring: TD-07 gate. */
+  public synchronized void record(UUID actor,String type,String outcome,String detail){
     String cid=MDC.get("correlationId"); if(cid==null) cid=UUID.randomUUID().toString();
-    repo.save(new AuditEvent(cid,actor,type,outcome,detail));
+    AuditEvent e=new AuditEvent(cid,actor,type,outcome,detail);
+    e.prevHash=repo.findTopByOrderByCreatedAtDescIdDesc().map(a->a.entryHash).orElse("GENESIS");
+    e.entryHash=com.taxos.identity.SecretCrypto.hashToken(
+      e.prevHash+"|"+cid+"|"+actor+"|"+type+"|"+outcome+"|"+detail);
+    repo.save(e);
   }
 }
