@@ -23,7 +23,7 @@ public final class Office {
   public static class Contact {
     @Id public UUID id; public UUID clientId; public String name; public String email;
     public String phone; @Column(name="is_primary") public boolean isPrimary;
-    public boolean synthetic; public Instant createdAt;
+    public boolean synthetic; public Instant createdAt; public String status;
   }
   @Entity(name="Registration") @Table(name="registration")
   public static class Registration {
