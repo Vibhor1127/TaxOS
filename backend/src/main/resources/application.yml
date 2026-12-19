@@ -10,12 +10,12 @@ spring:
       ddl-auto: validate
     open-in-view: false
   flyway:
-    enabled: true
+    enabled: ${TAXOS_FLYWAY_ENABLED:true}
     user: ${TAXOS_DB_MIGRATION_USER:taxos_migration}
     password: ${TAXOS_DB_MIGRATION_PASSWORD:}
 server:
   port: ${PORT:8080}
-  forward-headers-strategy: framework
+  forward-headers-strategy: none # only same-origin reverse proxy; forwarded headers not trusted by default
 management:
   endpoints:
     web:
@@ -37,7 +37,6 @@ taxos:
     ttl-hours: 12
   mfa:
     encryption-key: ${TAXOS_MFA_ENCRYPTION_KEY:}
-    dev-bypass-enabled: ${TAXOS_MFA_DEV_BYPASS:false}
   seed:
     synthetic-enabled: ${TAXOS_SEED_SYNTHETIC:false}
 logging:
