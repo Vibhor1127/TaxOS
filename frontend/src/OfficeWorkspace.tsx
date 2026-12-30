@@ -9,6 +9,10 @@ import {
 
 function friendly(code: string): string {
   if (code.includes('forbidden')) return 'You do not have permission for this action.';
+  if (code.includes('identifier_format_invalid'))
+    return 'That registration number is not in a valid format. Check each character, including the last one.';
+  if (code.includes('duplicate_registration'))
+    return 'This registration number is already recorded in the office. Ask the office Admin.';
   if (code.includes('duplicate')) return 'A similar record already exists.';
   if (code.includes('invalid')) return 'Please check the details entered and try again.';
   if (code.includes('last_active_admin')) return 'The last active Admin cannot be disabled.';

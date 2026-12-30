@@ -439,7 +439,7 @@ class SecureFoundationIT {
         // Restore WRITE for remaining flow
         jdbc.update("INSERT INTO resource_grant(id,user_id,resource_type,resource_id,permission) VALUES (?,?, 'CLIENT',?,'WRITE')",
                 UUID.randomUUID(), staffId, UUID.fromString(clientId));
-        // Business + registration (identifier hashed, last4 only)
+        // Business + registration (keyed lookup + ciphertext, last4 only)
         MvcResult biz = mvc.perform(post("/api/clients/" + clientId + "/businesses").cookie(ss)
                 .header("X-CSRF-Token", sc.getValue()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"legalName\":\"Synthetic Traders\"}"))
@@ -448,10 +448,11 @@ class SecureFoundationIT {
             .replaceAll(".*\"id\":\"([0-9a-f-]{36})\".*", "$1");
         mvc.perform(post("/api/businesses/" + bizId + "/registrations").cookie(ss)
                 .header("X-CSRF-Token", sc.getValue()).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"regType\":\"GSTIN\",\"identifier\":\"09SYNTHETIC1234\"}"))
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.identifierLast4").value("1234"));
+                .content("{\"regType\":\"GSTIN\",\"identifier\":\"09ZZZPZ0000Z1Z8\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.identifierLast4").value("Z1Z8"));
         Integer rawLeak = jdbc.queryForObject(
-            "SELECT count(*) FROM registration WHERE identifier_hash LIKE '%SYNTHETIC%'", Integer.class);
+            "SELECT count(*) FROM registration WHERE identifier_lookup LIKE '%ZZZPZ%' OR identifier_ciphertext LIKE '%ZZZPZ%'"
+            + " OR identifier_lookup = encode(sha256(convert_to('09ZZZPZ0000Z1Z8','UTF8')),'hex')", Integer.class);
         assertEquals(0, rawLeak);
         // Task lifecycle + outbox rows written transactionally
         MvcResult task = mvc.perform(post("/api/tasks").cookie(ss).header("X-CSRF-Token", sc.getValue())
@@ -513,6 +514,86 @@ class SecureFoundationIT {
             .andExpect(status().isForbidden());
         assertEquals(auditBefore, jdbc.queryForObject("SELECT count(*) FROM audit_event", Integer.class));
         assertEquals(outboxBefore, jdbc.queryForObject("SELECT count(*) FROM outbox_event", Integer.class));
+    }
+
+    @Autowired com.taxos.office.RegistrationIdentifiers identifiers;
+
+    private String idOf(MvcResult r) throws Exception {
+        return r.getResponse().getContentAsString().replaceAll(".*\"id\":\"([0-9a-f-]{36})\".*", "$1");
+    }
+
+    @Test
+    void m2RegistrationIdentifiersProtectedValidatedAndNotDisclosedAcrossClients() throws Exception {
+        UUID adminId = jdbc.queryForObject("SELECT id FROM app_user WHERE username='admin.synthetic'", UUID.class);
+        String token = "synthetic-admin-session-token-reg";
+        jdbc.update("INSERT INTO user_session(id,user_id,token_hash,csrf_token,state,expires_at) VALUES (?,?,?,?, 'ACTIVE', now() + interval '1 hour')",
+            UUID.randomUUID(), adminId, com.taxos.identity.SecretCrypto.hashToken(token), "csrf-reg");
+        Cookie as = new Cookie("TAXOS_SESSION", token);
+        // Admin-only client holding a synthetic PAN
+        String adminClient = idOf(mvc.perform(post("/api/clients").cookie(as).header("X-CSRF-Token", "csrf-reg")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"Synthetic Hidden Holder\"}"))
+            .andExpect(status().isCreated()).andReturn());
+        String adminBiz = idOf(mvc.perform(post("/api/clients/" + adminClient + "/businesses").cookie(as)
+                .header("X-CSRF-Token", "csrf-reg").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"legalName\":\"Synthetic Hidden Biz\"}")).andExpect(status().isCreated()).andReturn());
+        mvc.perform(post("/api/businesses/" + adminBiz + "/registrations").cookie(as).header("X-CSRF-Token", "csrf-reg")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"regType\":\"PAN\",\"identifier\":\"zzzpz 0000 z\"}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.identifierLast4").value("000Z"));
+        // Stored value: keyed lookup, decryptable ciphertext, no plaintext, no plain SHA-256
+        var row = jdbc.queryForMap("SELECT identifier_lookup, identifier_ciphertext FROM registration r JOIN business b ON b.id=r.business_id WHERE b.client_id=?",
+            UUID.fromString(adminClient));
+        assertEquals("ZZZPZ0000Z", identifiers.decrypt("PAN", (String) row.get("identifier_ciphertext")));
+        assertFalse(((String) row.get("identifier_ciphertext")).contains("ZZZPZ"));
+        String plainSha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+            .digest("ZZZPZ0000Z".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertNotEquals(plainSha, row.get("identifier_lookup"));
+
+        // Staff with their own client
+        MvcResult staff = login("staff.synthetic", "Synthetic-Staff-Only-1!");
+        Cookie ss = cookie(staff, "TAXOS_SESSION"); Cookie sc = cookie(staff, "TAXOS_CSRF");
+        String staffClient = idOf(mvc.perform(post("/api/clients").cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"Synthetic Staff Own\"}"))
+            .andExpect(status().isCreated()).andReturn());
+        String staffBiz = idOf(mvc.perform(post("/api/clients/" + staffClient + "/businesses").cookie(ss)
+                .header("X-CSRF-Token", sc.getValue()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"legalName\":\"Synthetic Staff Biz\"}")).andExpect(status().isCreated()).andReturn());
+        String regs = "/api/businesses/" + staffBiz + "/registrations";
+        // Same PAN held by a client the staff member cannot see: generic conflict, nothing about the holder, audited
+        MvcResult dup = mvc.perform(post(regs).cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"regType\":\"PAN\",\"identifier\":\"ZZZPZ0000Z\"}"))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("duplicate_registration")).andReturn();
+        assertFalse(dup.getResponse().getContentAsString().contains(adminClient));
+        Integer audited = jdbc.queryForObject(
+            "SELECT count(*) FROM audit_event WHERE event_type='REGISTRATION_DUPLICATE_HIDDEN_CLIENT' AND detail LIKE ?",
+            Integer.class, "%" + adminClient + "%");
+        assertTrue(audited != null && audited >= 1);
+        // Format validation
+        mvc.perform(post(regs).cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"regType\":\"GSTIN\",\"identifier\":\"ABCD\"}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("identifier_format_invalid"));
+        mvc.perform(post(regs).cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"regType\":\"GSTIN\",\"identifier\":\"09ZZZPZ0001Z1Z8\"}"))
+            .andExpect(status().isBadRequest());
+        // Valid GSTIN; spaced variant is the same identifier
+        mvc.perform(post(regs).cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"regType\":\"GSTIN\",\"identifier\":\"09ZZZPZ0001Z1Z7\"}"))
+            .andExpect(status().isCreated());
+        mvc.perform(post(regs).cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"regType\":\"GSTIN\",\"identifier\":\"09 ZZZPZ 0001 Z1Z7\"}"))
+            .andExpect(status().isConflict());
+        // Archived registration no longer blocks re-adding
+        UUID gstinId = jdbc.queryForObject("SELECT r.id FROM registration r WHERE r.business_id=? AND r.reg_type='GSTIN'",
+            UUID.class, UUID.fromString(staffBiz));
+        mvc.perform(delete("/api/registrations/" + gstinId).cookie(ss).header("X-CSRF-Token", sc.getValue()))
+            .andExpect(status().isOk());
+        mvc.perform(post(regs).cookie(ss).header("X-CSRF-Token", sc.getValue())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"regType\":\"GSTIN\",\"identifier\":\"09ZZZPZ0001Z1Z7\"}"))
+            .andExpect(status().isCreated());
+        // Constraint failures are reported as conflicts, not as authentication failures
+        mvc.perform(post("/api/admin/clients/" + adminClient + "/grants").cookie(as).header("X-CSRF-Token", "csrf-reg")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"" + UUID.randomUUID() + "\",\"permission\":\"READ\"}"))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("conflict"));
     }
 
     @Test

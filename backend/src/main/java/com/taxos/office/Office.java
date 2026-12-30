@@ -28,7 +28,8 @@ public final class Office {
   @Entity(name="Registration") @Table(name="registration")
   public static class Registration {
     @Id public UUID id; public UUID businessId; public String regType;
-    public String identifierHash; public String identifierLast4; public String status;
+    public String identifierLookup; public String identifierCiphertext; public short keyVersion;
+    public String identifierLast4; public String status;
     public boolean synthetic; public Instant createdAt;
   }
   @Entity(name="OfficeTask") @Table(name="office_task")

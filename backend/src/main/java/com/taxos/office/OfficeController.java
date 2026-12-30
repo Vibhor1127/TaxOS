@@ -13,7 +13,8 @@ import org.springframework.web.bind.annotation.*;
 
 /** M2 client & office core. ADMIN full access; STAFF only via CLIENT resource grants.
  *  Mutations write audit + transactional outbox in the same transaction; client
- *  creation honours Idempotency-Key. Registration identifiers stored hashed + last4 only. */
+ *  creation honours Idempotency-Key. Registration identifiers: keyed HMAC lookup + AES-GCM
+ *  ciphertext + last4 (see RegistrationIdentifiers); never returned in full. */
 @RestController
 @Transactional
 public class OfficeController {
@@ -21,11 +22,11 @@ public class OfficeController {
   private final Office.ContactRepository contacts; private final Office.RegistrationRepository registrations;
   private final Office.TaskRepository tasks; private final Office.OutboxRepository outbox;
   private final Office.IdempotencyRepository idem; private final AuditService audit;
-  private final JdbcTemplate jdbc;
+  private final JdbcTemplate jdbc; private final RegistrationIdentifiers identifiers;
   OfficeController(Office.ClientRepository c,Office.BusinessRepository b,Office.ContactRepository ct,
       Office.RegistrationRepository r,Office.TaskRepository t,Office.OutboxRepository o,
-      Office.IdempotencyRepository i,AuditService a,JdbcTemplate j){
-    clients=c;businesses=b;contacts=ct;registrations=r;tasks=t;outbox=o;idem=i;audit=a;jdbc=j;}
+      Office.IdempotencyRepository i,AuditService a,JdbcTemplate j,RegistrationIdentifiers ri){
+    clients=c;businesses=b;contacts=ct;registrations=r;tasks=t;outbox=o;idem=i;audit=a;jdbc=j;identifiers=ri;}
 
   static String normalize(String s){return s==null?"":s.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ");}
   private boolean canRead(AuthPrincipal p,UUID clientId){
@@ -47,6 +48,10 @@ public class OfficeController {
     outbox.save(e);
   }
   private static ResponseEntity<?> forbidden(){return ResponseEntity.status(403).body(Map.of("error","forbidden"));}
+  /** Constraint violations (unknown user/assignee, duplicate username, concurrent duplicate
+   *  registration) are client errors, not authentication failures; never echo DB details. */
+  @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+  ResponseEntity<?> conflict(){return ResponseEntity.status(409).body(Map.of("error","conflict"));}
 
   public record ClientReq(String displayName,String clientType,Boolean confirmDuplicate){}
   @PostMapping("/api/clients")
@@ -164,18 +169,29 @@ public class OfficeController {
     AuthPrincipal p=(AuthPrincipal)auth.getPrincipal();
     var b=businesses.findById(id); if(b.isEmpty()) return ResponseEntity.notFound().build();
     if(!canWrite(p,b.get().clientId)) return forbidden();
-if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.regType()))
+    if(req.regType()==null||!Set.of("GSTIN","PAN","TAN","IEC","OTHER").contains(req.regType()))
       return ResponseEntity.badRequest().body(Map.of("error","regType_invalid"));
-    if(req.identifier()==null||req.identifier().length()<4||req.identifier().length()>32)
+    if(req.identifier()==null||req.identifier().length()>64)
       return ResponseEntity.badRequest().body(Map.of("error","identifier_required"));
+    String ident=RegistrationIdentifiers.normalize(req.identifier());
+    String formatError=RegistrationIdentifiers.validate(req.regType(),ident);
+    if(formatError!=null) return ResponseEntity.badRequest().body(Map.of("error",formatError));
     Office.Registration r=new Office.Registration(); r.id=UUID.randomUUID(); r.businessId=id;
-    r.regType=req.regType(); r.identifierHash=SecretCrypto.hashToken(req.identifier().trim().toUpperCase(Locale.ROOT));
-    r.identifierLast4=req.identifier().trim().substring(req.identifier().trim().length()-4);
+    r.regType=req.regType(); r.identifierLookup=identifiers.lookup(r.regType,ident);
+    r.identifierCiphertext=identifiers.encrypt(r.regType,ident); r.keyVersion=(short)RegistrationIdentifiers.KEY_VERSION;
+    r.identifierLast4=ident.substring(ident.length()-4);
     r.status="ACTIVE"; r.synthetic=true; r.createdAt=Instant.now();
-    Integer exists=jdbc.queryForObject("SELECT count(*) FROM registration WHERE reg_type=? AND identifier_hash=?",
-      Integer.class,r.regType,r.identifierHash);
-    if(exists!=null&&exists>0) return ResponseEntity.status(409).body(Map.of("error","duplicate_registration"));
-    registrations.save(r);
+    // One ACTIVE registration per identifier office-wide. The answer never says where the
+    // existing one sits; the attempt is audited with the holding client for the Admin to review.
+    var holders=jdbc.queryForList("SELECT b.client_id FROM registration r JOIN business b ON b.id=r.business_id "
+      +"WHERE r.reg_type=? AND r.identifier_lookup=? AND r.status='ACTIVE'",r.regType,r.identifierLookup);
+    if(!holders.isEmpty()){
+      UUID holder=(UUID)holders.get(0).get("client_id");
+      if(!p.isAdmin()&&!canRead(p,holder))
+        audit.record(p.userId(),"REGISTRATION_DUPLICATE_HIDDEN_CLIENT","DENIED",holder.toString());
+      return ResponseEntity.status(409).body(Map.of("error","duplicate_registration"));
+    }
+    registrations.saveAndFlush(r);
     audit.record(p.userId(),"REGISTRATION_CREATE","SUCCESS",r.id.toString()); emit("REGISTRATION",r.id,"REGISTRATION_CREATED");
     return ResponseEntity.status(201).body(Map.of("id",r.id,"regType",r.regType,"identifierLast4",r.identifierLast4));
   }
