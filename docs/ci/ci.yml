@@ -1,7 +1,12 @@
 name: CI
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -154,6 +159,50 @@ jobs:
       - name: Compose logs on failure
         if: failure()
         run: docker compose logs --tail=200
+      - name: Teardown
+        if: always()
+        run: docker compose down -v
+  e2e-playwright:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build backend jar
+        working-directory: backend
+        run: ./mvnw -B -DskipTests package
+      - name: Start Compose stack
+        run: docker compose up -d --build
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 60); do
+            curl -fs http://127.0.0.1:8080/actuator/health && exit 0
+            sleep 5
+          done
+          docker compose logs; exit 1
+      - name: Install Playwright
+        run: |
+          npm init -y >/dev/null 2>&1 || true
+          npm i -D @playwright/test@1.66.1
+          npx playwright install --with-deps chromium
+      - name: Run browser E2E
+        run: npx playwright test
+      - name: Publish E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-artifacts
+          path: |
+            e2e-artifacts/
+            test-results/
+          if-no-files-found: ignore
       - name: Teardown
         if: always()
         run: docker compose down -v

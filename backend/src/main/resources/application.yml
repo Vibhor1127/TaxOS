@@ -36,6 +36,9 @@ taxos:
     ttl-hours: 12
   mfa:
     encryption-key: ${TAXOS_MFA_ENCRYPTION_KEY:}
+  identifiers: # PAN/GSTIN protection; both required outside dev/test, must differ (base64, 32 bytes)
+    lookup-key: ${TAXOS_IDENTIFIER_LOOKUP_KEY:}
+    encryption-key: ${TAXOS_IDENTIFIER_ENCRYPTION_KEY:}
   seed:
     synthetic-enabled: ${TAXOS_SEED_SYNTHETIC:false}
 logging:

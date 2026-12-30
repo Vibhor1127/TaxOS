@@ -1,0 +1,11 @@
+ALTER TABLE client ADD CONSTRAINT ck_client_type CHECK (client_type IN ('INDIVIDUAL','BUSINESS','TRUST','OTHER'));
+ALTER TABLE client ADD CONSTRAINT ck_client_status CHECK (status IN ('ACTIVE','ARCHIVED'));
+ALTER TABLE office_task ADD CONSTRAINT ck_task_status CHECK (status IN ('OPEN','DONE','ARCHIVED'));
+ALTER TABLE office_task ADD CONSTRAINT ck_task_priority CHECK (priority IN ('LOW','NORMAL','HIGH','URGENT'));
+ALTER TABLE office_task ADD CONSTRAINT fk_task_assignee FOREIGN KEY (assignee_id) REFERENCES app_user(id);
+ALTER TABLE registration ADD CONSTRAINT ck_reg_type CHECK (reg_type IN ('GSTIN','PAN','TAN','IEC','OTHER'));
+CREATE INDEX idx_business_client ON business(client_id);
+CREATE INDEX idx_contact_client ON contact(client_id);
+CREATE INDEX idx_task_assignee_status ON office_task(assignee_id,status);
+CREATE INDEX idx_task_client ON office_task(client_id);
+CREATE INDEX idx_outbox_status ON outbox_event(status,created_at);
